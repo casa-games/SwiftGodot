@@ -30,37 +30,79 @@ nonisolated enum GeneratedMethodKind: Sendable {
     case utilityFunction
 }
 
-protocol NonCriticalError: Error {
-    var explanation: String { get }
-}
-
-@discardableResult
-func performExplaniningNonCriticalErrors<T>(_ body: () throws -> T) -> T? {
+/// Returning a partial Swift API after a translation error is a build failure.
+func emitCheckedMethod(_ body: () throws -> Void) {
     do {
-        return try body()
-    } catch let error as NonCriticalError {
-        print(error.explanation)
-        return nil
+        try body()
     } catch {
-        fatalError(error.localizedDescription)
+        FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+        exit(EXIT_FAILURE)
     }
 }
 
-enum MethodGenError: NonCriticalError {
+enum MethodGenError: Error, CustomStringConvertible {
     case unsupportedArgument(typeName: String, methodName: String, argumentName: String, argumentTypeName: String, reason: String)
-    
-    var explanation: String {
+
+    var description: String {
         switch self {
         case let .unsupportedArgument(typeName, methodName, argumentName, argumentTypeName, reason):
-            return """
-            Skipping \(typeName).\(methodName)
-                Reason - \(reason)
-                    \(argumentName): \(argumentTypeName)
-            
-            """
+            return "Cannot generate \(typeName).\(methodName) (\(argumentName): \(argumentTypeName)). \(reason)"
         }
     }
 }
+
+/// Explicitly reviewed 4.8 native pointers without a safe Swift argument representation.
+/// Keep this list in sync with the generator coverage test when adding support.
+private let unsupportedPointerMethods: Set<String> = [
+    "GDExtensionManager.load_extension_from_function",
+    "MultiplayerPeerExtension._get_packet",
+    "MultiplayerPeerExtension._put_packet",
+    "OpenXRExtensionWrapper._set_system_properties_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_instance_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_session_create_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_swapchain_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_hand_joint_locations_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_projection_views_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_frame_wait_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_frame_end_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_projection_layer_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_view_locate_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_spatial_container_views_locate_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_reference_space_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_spatial_container_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_view_configuration_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_viewport_composition_layer_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_android_surface_swapchain_create_info_and_get_next_pointer",
+    "PacketPeerExtension._get_packet",
+    "PacketPeerExtension._put_packet",
+    "PhysicsDirectSpaceState2DExtension._intersect_ray",
+    "PhysicsDirectSpaceState2DExtension._intersect_point",
+    "PhysicsDirectSpaceState2DExtension._intersect_shape",
+    "PhysicsDirectSpaceState2DExtension._cast_motion",
+    "PhysicsDirectSpaceState2DExtension._collide_shape",
+    "PhysicsDirectSpaceState2DExtension._rest_info",
+    "PhysicsDirectSpaceState3DExtension._intersect_ray",
+    "PhysicsDirectSpaceState3DExtension._intersect_point",
+    "PhysicsDirectSpaceState3DExtension._intersect_shape",
+    "PhysicsDirectSpaceState3DExtension._cast_motion",
+    "PhysicsDirectSpaceState3DExtension._collide_shape",
+    "PhysicsDirectSpaceState3DExtension._rest_info",
+    "PhysicsServer2DExtension._shape_collide",
+    "PhysicsServer2DExtension._body_collide_shape",
+    "PhysicsServer2DExtension._body_test_motion",
+    "PhysicsServer3DExtension._body_test_motion",
+    "ScriptExtension._placeholder_erased",
+    "ScriptLanguageExtension._profiling_get_accumulated_data",
+    "ScriptLanguageExtension._profiling_get_frame_data",
+    "StreamPeerExtension._get_data",
+    "StreamPeerExtension._get_partial_data",
+    "StreamPeerExtension._put_data",
+    "StreamPeerExtension._put_partial_data",
+    "TextServerExtension._font_set_data_ptr",
+    "TextServerExtension._shaped_text_get_carets",
+    "WebRTCDataChannelExtension._get_packet",
+    "WebRTCDataChannelExtension._put_packet",
+]
 
 /// Parsed `JGodotArgument` that derives what's the proper strategy for processing the argument and marshaling it
 struct MethodArgument {
@@ -433,24 +475,19 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     
     var registerVirtualMethodName: String? = nil
     
-    let containsUnsupportedCPointerTypes = arguments
-        .filter { arg in arg.type.contains("*") }
-        .contains { arg in
-            switch arg.type {
-            case "const void*", "AudioFrame*", "const AudioFrame*", "const int32_t*":
-                // supported
-                return false
-            default:
-                return true
-            }
+    if let pointer = arguments.first(where: { argument in
+        argument.type.contains("*")
+            && !["const void*", "AudioFrame*", "const AudioFrame*", "const int32_t*"].contains(argument.type)
+    }) {
+        guard unsupportedPointerMethods.contains("\(className).\(method.name)") else {
+            throw MethodGenError.unsupportedArgument(
+                typeName: className, methodName: method.name, argumentName: pointer.name,
+                argumentTypeName: pointer.type, reason: "Unsupported native pointer"
+            )
         }
-    
-    if containsUnsupportedCPointerTypes {
-        // TODO
-        // print("Skipping \(className).\(method.name), unsupported c pointer type")
         return nil
     }
-    
+
     let bindName = "method_\(method.name)"
     var visibilityAttribute: String?
     let omitAllArgumentLabels: Bool

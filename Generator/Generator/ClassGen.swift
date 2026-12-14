@@ -327,7 +327,7 @@ func generateMethods (_ p: Printer,
     var virtuals: [String:(String, JGodotClassMethod)] = [:]
    
     for method in methods {
-        performExplaniningNonCriticalErrors {
+        emitCheckedMethod {
             if let virtualMethodName = try generateMethod (p, method: method, className: cdef.name, cdef: cdef, usedMethods: usedMethods, generatedMethodKind: .classMethod, asSingleton: asSingleton) {
                 virtuals[method.name] = (virtualMethodName, method)
             }

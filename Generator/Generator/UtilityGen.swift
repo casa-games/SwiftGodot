@@ -25,7 +25,7 @@ func generateUtility(values: [JGodotUtilityFunction], outputDir: String?) {
                 continue
             }
 
-            performExplaniningNonCriticalErrors {
+            emitCheckedMethod {
                 _ = try generateMethod(p, method: method, className: "Godot", cdef: nil, usedMethods: emptyUsedMethods, generatedMethodKind: .utilityFunction, asSingleton: false)
             }
         }
