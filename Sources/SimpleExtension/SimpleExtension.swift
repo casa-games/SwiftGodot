@@ -7,7 +7,6 @@
 import Foundation
 import SwiftGodot
 
-var sequence = 0
 
 @Godot
 class Rigid: RigidBody2D {

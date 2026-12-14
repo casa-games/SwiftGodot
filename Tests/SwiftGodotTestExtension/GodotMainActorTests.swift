@@ -28,7 +28,7 @@ private nonisolated func callAssumingIsolation(_ flag: ResumeRecorder) {
 }
 
 @SwiftGodotTestSuite
-final class GodotMainActorTests {
+final class GodotMainActorTests: Sendable {
     public static var registeredTypes: [Object.Type] {
         [ProcessFrameRecorder.self]
     }

@@ -30,7 +30,8 @@ func waitUntil(frames limit: Int = 120, _ what: String, file: StaticString = #fi
     }
 }
 
-/// Starts tasks from nonisolated code capturing non-Sendable state, as a node's callbacks do.
+/// Mutable task observations share the engine executor with the tasks.
+@GodotMainActor
 final class TaskRecorder {
     var events: [String] = []
     var ready = false
@@ -74,7 +75,7 @@ final class TaskRecorder {
 }
 
 @SwiftGodotTestSuite
-final class GodotTasksTests {
+final class GodotTasksTests: Sendable {
     @GodotMainActor
     private func makeOwner() throws -> Node {
         let owner = Node()

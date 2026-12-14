@@ -7,7 +7,19 @@
 import Foundation
 import SwiftGodot
 
-var sequence = 0
+private final class SequenceCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func next() -> Int {
+        lock.withLock {
+            defer { value += 1 }
+            return value
+        }
+    }
+}
+
+private let sequence = SequenceCounter()
 
 @Godot
 class Rigid: RigidBody2D {
@@ -26,7 +38,7 @@ class SwiftSprite: Sprite2D {
     
     // This is a class initializer, must be invoked from all of your constructors to register the various
     // features of this class with the Godot engine.
-    static var initClass: Void = {
+    static let initClass: Void = {
         let classInfo = ClassInfo<SwiftSprite> (name: "SwiftSprite")
         
         classInfo.addPropertyGroup(name: "Miguel's Demo", prefix: "demo_")
@@ -53,8 +65,7 @@ class SwiftSprite: Sprite2D {
     
     required init(_ context: InitContext) {
         _ = SwiftSprite.initClass
-        count = sequence
-        sequence += 1
+        count = sequence.next()
         time_passed = 0
         super.init(context)
     }

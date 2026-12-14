@@ -51,7 +51,7 @@ private func hasMainLoopCallbacks() -> Bool {
 }
 
 @SwiftGodotTestSuite
-final class ConcurrencyDocumentationTests {
+final class ConcurrencyDocumentationTests: Sendable {
     public static var registeredTypes: [Object.Type] {
         [ProcessHookNode.self]
     }

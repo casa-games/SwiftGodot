@@ -65,8 +65,11 @@ public class TestRunnerNode: Node {
     @Callable
     func runTests() {
         print("[TestRunnerNode] runTests() called")
+        // The runner stays owned by Godot. Transfer only its ID to the actor.
+        let id = Int64(bitPattern: UInt64(getInstanceId()))
         Task { @GodotMainActor in
-            await runTestsAndReport()
+            guard let runner = GD.instanceFromId(instanceId: id) as? TestRunnerNode else { return }
+            await runner.runTestsAndReport()
         }
     }
 

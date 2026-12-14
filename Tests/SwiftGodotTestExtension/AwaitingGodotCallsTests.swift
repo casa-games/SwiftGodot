@@ -13,7 +13,7 @@
 import SwiftGodot
 
 @SwiftGodotTestSuite
-final class AwaitingGodotCallsTests {
+final class AwaitingGodotCallsTests: Sendable {
     /// A script with one coroutine and one ordinary function.
     ///
     /// `slow()` suspends on `process_frame`, so calling it returns before it has a value.

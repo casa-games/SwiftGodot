@@ -40,7 +40,7 @@ private final class MainActorObservation: @unchecked Sendable {
 }
 
 @SwiftGodotTestSuite
-final class MainActorProbeTests {
+final class MainActorProbeTests: Sendable {
     @GodotMainActor
     public func testWhereMainActorTasksRunUnderGodot() async throws {
         let observation = MainActorObservation()

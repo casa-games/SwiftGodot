@@ -3,7 +3,7 @@ import SwiftGodot
 
 @Godot
 private class TestSignalNode: Node {
-    #signal("mySignal", arguments: ["age": Int.self, "name": String.self])
+    @Signal var mySignal: SignalWithArguments<Int, String>
     @Signal var nuSignal: SignalWithArguments<Int, String>
     var receivedInt: Int? = nil
     var receivedString: String? = nil
@@ -20,7 +20,7 @@ private class TestSignalNode: Node {
 }
 
 @SwiftGodotTestSuite
-final class SignalTests {
+final class SignalTests: Sendable {
     public static var registeredTypes: [Object.Type] {
         return [TestSignalNode.self]
     }
@@ -28,8 +28,8 @@ final class SignalTests {
     public func testUserDefinedSignal() {
         let node = TestSignalNode()
 
-        node.connect (signal: TestSignalNode.mySignal, to: node, method: "receiveSignal")
-        node.emit (signal: TestSignalNode.mySignal, 22, "Joey")
+        assertEqual(node.connect(signal: "my_signal", callable: Callable(object: node, method: "receiveSignal")), .ok)
+        node.mySignal.emit(22, "Joey")
 
         assertEqual (node.receivedInt, 22, "Integers should have been the same")
         assertEqual (node.receivedString, "Joey", "Strings should have been the same")
@@ -257,7 +257,7 @@ final class SignalTests {
         let owner = Object()
         let signal = Signal(object: owner, signal: "script_changed")
         let task = Task { @GodotMainActor in
-            try await signal.emitted
+            _ = try await signal.emitted
         }
         await Task.yield()
         assertEqual(owner.getSignalConnectionList(signal: "script_changed").count, 1)

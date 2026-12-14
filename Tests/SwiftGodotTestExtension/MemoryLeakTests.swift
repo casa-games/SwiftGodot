@@ -376,7 +376,7 @@ class GodotEncoder: Encoder {
 }
 
 @SwiftGodotTestSuite
-final class MemoryLeakTests {
+final class MemoryLeakTests: Sendable {
     /// Check that `body` doesn't leak. Or ensure that something is leaking, if `useUnoReverseCard` is true
     @discardableResult
     func checkLeaks(useUnoReverseCard: Bool = false, _ body: () -> Void) -> Double {
@@ -602,7 +602,7 @@ final class MemoryLeakTests {
             await oneIteration()
         }
 
-        try await checkLeaksAsync {
+        await checkLeaksAsync {
             for _ in 0 ..< 50 {
                 await oneIteration()
             }
