@@ -606,8 +606,10 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 } else {
                     if godotReturnType == "Variant" {
                         return "var _result: Variant.ContentType = Variant.zero"
-                    } else if godotReturnType.starts(with: "enum::") {
-                        return "var _result: Int64 = 0 // to avoid packed enums on the stack"
+                    } else if godotReturnType.starts(with: "enum::") || godotReturnType.starts(with: "bitfield::") {
+                        // Godot's method_ptrcall.h writes both as int64_t. A Swift OptionSet
+                        // can have a resilient layout across the runtime module boundary.
+                        return "var _result: Int64 = 0"
                     } else if returnNeedsWideningStorage {
                         return "var _result: Int64 = 0 // ptrcall encodes every int as int64; see returnNeedsWideningStorage"
                     } else {
@@ -712,6 +714,8 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
         } else if godotReturnType?.starts(with: "typedarray::") ?? false {
             let defaultInit = makeDefaultInit(godotType: godotReturnType!, initCollection: "takingOver: _result")
             return "return \(defaultInit)"
+        } else if godotReturnType?.starts(with: "bitfield::") ?? false {
+            return "return \(returnType)(rawValue: Int(truncatingIfNeeded: _result))"
         } else if godotReturnType?.starts(with: "enum::") ?? false {
             return "if let _enumResult = \(returnType)(rawValue: _result) { return _enumResult }; assertionFailure(\"Unexpected \\(_result) for \(returnType)\"); return \(returnType).allCases.first!"
         } else if godotReturnType == "String" {
