@@ -145,7 +145,7 @@ var core_types = [
 ]
 
 func isCoreType (name: String) -> Bool {
-    core_types.contains(reverseMapTypeName(name)) || name.hasPrefix("TypedArray<") || name.hasPrefix("TypedArray<")
+    core_types.contains(reverseMapTypeName(name)) || name.hasPrefix("TypedArray<") || name.hasPrefix("TypedDictionary<")
 }
 
 func isPrimitiveType (name: String) -> Bool {
@@ -254,6 +254,49 @@ enum ArgumentKind {
     case builtIn
 }
 
+/// Typed containers share one representation across Swift signatures, calls and callbacks.
+/// Godot permits nil for object and Variant elements, including dictionary keys.
+enum GodotContainerType {
+    case array(String)
+    case dictionary(key: String, value: String)
+
+    init?(_ type: String) {
+        let arrayPrefix = "typedarray::"
+        let dictionaryPrefix = "typeddictionary::"
+        if type.hasPrefix(arrayPrefix), type.count > arrayPrefix.count {
+            self = .array(String(type.dropFirst(arrayPrefix.count)))
+        } else if type.hasPrefix(dictionaryPrefix) {
+            let pair = type.dropFirst(dictionaryPrefix.count)
+            let types = pair.split(separator: ";", omittingEmptySubsequences: false)
+            guard types.count == 2, !types[0].isEmpty, !types[1].isEmpty else { return nil }
+            self = .dictionary(key: String(types[0]), value: String(types[1]))
+        } else {
+            return nil
+        }
+    }
+
+    private func elementType(_ name: String) -> String {
+        let type = getGodotType(SimpleType(type: name, meta: nil))
+        return classMap[name] != nil || type == "Variant" ? type + "?" : type
+    }
+
+    var swiftType: String {
+        switch self {
+        case .array(let element):
+            return "TypedArray<\(elementType(element))>"
+        case .dictionary(let key, let value):
+            return "TypedDictionary<\(elementType(key)), \(elementType(value))>"
+        }
+    }
+
+    var storage: String {
+        switch self {
+        case .array: return "array"
+        case .dictionary: return "dictionary"
+        }
+    }
+}
+
 var mapStringToSwift = true
 
 /// Given a type definition with its metadata, and the context where the type is being
@@ -360,15 +403,8 @@ func getGodotType (_ t: TypeWithMeta?, kind: ArgumentKind = .classes) -> String 
             
             return String (t.type.dropFirst(6))
         }
-        if t.type.starts (with: "typedarray::") {
-            let nestedTypeName = String (t.type.dropFirst(12))
-            let nested = SimpleType(type: nestedTypeName, meta: nil)
-
-            if classMap [nestedTypeName] != nil {
-                return "TypedArray<\(getGodotType (nested))?>"
-            } else {
-                return "TypedArray<\(getGodotType (nested))>"
-            }
+        if let container = GodotContainerType(t.type) {
+            return container.swiftType
         }
         if t.type.starts (with: "bitfield::") {
             return "\(t.type.dropFirst(10))"

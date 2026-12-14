@@ -113,6 +113,7 @@ func generateVirtualProxy (_ p: Printer,
     p ("func _\(cdef.name)_proxy\(method.name) (instance: UnsafeMutableRawPointer?, args: UnsafePointer<UnsafeRawPointer?>?, retPtr: UnsafeMutableRawPointer?)") {
         var argCall = ""
         var argPrep = ""
+        var containers: [(index: Int, type: GodotContainerType)] = []
         var i = 0
         for arg in method.arguments ?? [] {
             if argCall != "" { argCall += ", " }
@@ -149,12 +150,9 @@ func generateVirtualProxy (_ p: Printer,
                         argCall += "getOrInitSwiftObject (nativeHandle: resolved_\(i)!, ownership: .borrowed) as! \(arg.type)"
                     }
                 }
-            } else if arg.type.starts (with: "typedarray::") {
-                // `TypedArray` is a struct whose single stored property is the `VariantArray`
-                // *class*, so loading one out of the ptrcall slot would reinterpret Godot's
-                // native array storage as a Swift object reference.  `VariantArray (content:)`
-                // runs Godot's copy constructor over the borrowed storage instead.
-                argCall += "\(getGodotType (arg)) (from: VariantArray (content: args [\(i)]!.assumingMemoryBound (to: VariantArray.ContentType.self).pointee))"
+            } else if let container = GodotContainerType(arg.type) {
+                containers.append((i, container))
+                argCall += "container_\(i)"
             } else if let storage = builtinClassStorage[arg.type] {
                 argCall += "\(mapTypeName (arg.type)) (content: args [\(i)]!.assumingMemoryBound (to: \(storage).self).pointee)"
             } else if arg.type.starts (with: "enum::") {
@@ -187,6 +185,11 @@ func generateVirtualProxy (_ p: Printer,
             p ("let reference = Unmanaged<WrappedReference>.fromOpaque(instance).takeUnretainedValue()")
             p ("guard let swiftObject = reference.value as? \(cdef.name) else { \(bail) }")
 
+            // The native container is borrowed. Its raw-argument initializer copies
+            // the reference so an override can retain the value beyond this callback.
+            for (index, type) in containers {
+                p ("guard let raw_\(index) = args[\(index)], let container_\(index) = try? \(type.swiftType)._fromRawArgument(raw_\(index)) else { \(bail) }")
+            }
             if argPrep != "" {
                 p (argPrep)
             }

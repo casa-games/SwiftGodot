@@ -69,7 +69,7 @@ func getArgumentDeclaration(_ argument: JGodotArgument, omitLabel: Bool, kind: A
         //  - nil values (needs to both turn the value nullable and handle that in the marshal code
         //  - typedarrays, the default values need to be handled one by one, or a general conversion
         // system needs to be implemented
-        if !argumentType.starts(with: "Array") && !argumentType.starts(with: "bitfield::") && (!isStruct(argumentType) || isPrimitiveType(name: argumentType)) && argumentType != "NodePath" && !argumentType.starts(with: "typedarray::") && !argumentType.starts (with: "Dictionary") && dv != "null" {
+        if !argumentType.starts(with: "Array") && !argumentType.starts(with: "bitfield::") && (!isStruct(argumentType) || isPrimitiveType(name: argumentType)) && argumentType != "NodePath" && GodotContainerType(argumentType) == nil && !argumentType.starts (with: "Dictionary") && dv != "null" {
             if argument.type == "String" {
                 def = " = \(dv)"
             } else if argument.type == "StringName" {
@@ -101,6 +101,12 @@ func getArgumentDeclaration(_ argument: JGodotArgument, omitLabel: Bool, kind: A
                     def = " = \(getGodotType(argument, kind: kind)) ()"
                 } else {
                     dvMissing (argumentType)
+                }
+            case let type where type.hasPrefix("typeddictionary::"):
+                if dv == "{}" || dv.hasSuffix("]({})") {
+                    def = " = \(getGodotType(argument, kind: kind))()"
+                } else {
+                    dvMissing(argumentType)
                 }
             case "Dictionary":
                 if dv == "{}" {

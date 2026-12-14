@@ -77,8 +77,7 @@ struct MethodArgument {
         /// e.g. Object.handle
         case objectRef(isOptional: Bool)
         
-        /// e.g. TypedArray<Object>, TypedArray<Float>
-        case typedArray(String)
+        case container(GodotContainerType)
         
         /// Implicit GString -> String
         case string
@@ -179,15 +178,17 @@ struct MethodArgument {
                 }
             case 2:
                 let prefix = tokens[0]
-                let name = tokens[1]
                 
                 switch prefix {
                 case "bitfield":
                     translation = .rawValue
                 case "enum":
                     translation = .rawValue
-                case "typedarray":
-                    translation = .typedArray(String(name))
+                case "typedarray", "typeddictionary":
+                    guard let type = GodotContainerType(src.type) else {
+                        throw makeError(reason: "Malformed typed container")
+                    }
+                    translation = .container(type)
                 default:
                     throw makeError(reason: "Unknown prefix '\(prefix)'")
                 }
@@ -224,8 +225,8 @@ func preparingArguments(_ p: Printer, arguments: [MethodArgument], body: () -> V
                 }
             case .rawValue:
                 accessor = "\(argument.name).rawValue"
-            case .typedArray:
-                accessor = "\(argument.name).array.content"
+            case .container(let type):
+                accessor = "\(argument.name).\(type.storage).content"
             case .cPointer:
                 accessor = "\(argument.name)"
             case .directPromoted(let promotedType):
