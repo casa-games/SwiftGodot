@@ -44,6 +44,8 @@ The [engine test runner](TESTING.md) requires a matching Godot executable. Use a
 
 ### Local baseline on Apple silicon
 
-The Swift 6.4.2 Debug build and 126 XCTest cases passed with zero compiler warnings. The Godot 4.8 stable headless extension passed 556 tests across 65 suites with no skips. The property list leak check verifies the actual custom callback, also passes in isolation and no longer leaves a node in ObjectDB.
+The Swift 6.4.2 Debug build and 126 XCTest cases passed with zero compiler warnings. The Godot 4.8 stable headless extension passed 559 tests across 66 suites with no skips. The property list leak check verifies the custom callback and leaves no node in ObjectDB. Three bitfield tests exercise the 64-bit return slot with mouse buttons, keyboard modifiers and nested control layout flags.
 
-Several tests deliberately exercise invalid input and print engine errors. Verbose shutdown also reported 63 unclaimed StringNames, including class names. Before supporting multiple engine lifetimes in one process, trace those references through teardown and verify repeated startup separately.
+Concurrent builds can delay signal delivery. Under load, `GodotMainActorTests.testSignalResumesLandInTheSameDrain` intermittently missed its frame when the executor logged its 5 ms timeout. The executor allows late arrivals to run later in the frame or on the next frame. Run this check separately from compilation and preserve timeout logs for investigation.
+
+Several tests deliberately exercise invalid input and print engine errors. Verbose shutdown also reported 67 unclaimed StringNames, including the four additional class names exercised by the bitfield tests. Before supporting multiple engine lifetimes in one process, trace those references through teardown and verify repeated startup separately.
