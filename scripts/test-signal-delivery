@@ -51,6 +51,10 @@ def check(args, project, mode, run):
         failures.append("Expected 30 paired immediate and async deliveries in order")
     if lines.count("WORKER payload returned to actor") != 1:
         failures.append("Worker emission did not return its payload to the engine actor")
+    if lines.count("FRAMES four exact three-frame waits") != 1:
+        failures.append("Frame waits slipped under load or leaked executor preference")
+    if lines.count("SHUTDOWN cancelled frame wait") != 1:
+        failures.append("Shutdown did not cancel the pending frame wait")
     if lines.count("SHUTDOWN disconnected and refused retry") != 1:
         failures.append("Shutdown did not cleanly cancel the actor signal wait")
     # Scheduler latency is evidence, never a correctness threshold.

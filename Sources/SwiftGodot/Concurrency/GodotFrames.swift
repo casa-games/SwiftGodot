@@ -32,6 +32,23 @@ final class FramesOwner: @unchecked Sendable {
     }
 }
 
+/// Route only the frame continuation's Swift runtime work through the engine
+/// queue. The resumed job retains its own cancellation state and task locals.
+/// Queue it even on the main thread so tick() finishes before any waiter runs.
+@available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
+private final class FrameWaitExecutor: TaskExecutor {
+    static let shared = FrameWaitExecutor()
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let pending = UnownedJob(job)
+        Task { @GodotMainActor in
+            pending.runSynchronously(
+                isolatedTo: GodotMainActor.shared.unownedExecutor,
+                taskExecutor: self.asUnownedTaskExecutor())
+        }
+    }
+}
+
 /// Waiting for a frame, resumed when the owner is able to process.
 final class FrameClock: @unchecked Sendable {
     static let shared = FrameClock()
@@ -206,17 +223,14 @@ public struct GodotFrames: Sendable {
     @GodotMainActor
     public func next() async throws {
         try Task.checkCancellation()
-        let owner = owner
-        let taskToken = taskToken
         while true {
             do {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                    let waiter = FrameClock.Waiter(owner: owner, taskToken: taskToken, continuation: continuation)
-                    if !FrameClock.shared.add(waiter) {
-                        // Maintain balance just like a frame resume would even though we're shutting down.
-                        GodotMainActorHooks.willResumeFrameWait()
-                        continuation.resume(throwing: CancellationError())
+                if #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *) {
+                    try await withTaskExecutorPreference(FrameWaitExecutor.shared) {
+                        try await suspendForFrame()
                     }
+                } else {
+                    try await suspendForFrame()
                 }
             } catch {
                 GodotMainActorHooks.frameWaitArrived()
@@ -234,6 +248,18 @@ public struct GodotFrames: Sendable {
                 continue
             case .gone:
                 throw CancellationError()
+            }
+        }
+    }
+
+    @GodotMainActor
+    private func suspendForFrame() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let waiter = FrameClock.Waiter(owner: owner, taskToken: taskToken, continuation: continuation)
+            if !FrameClock.shared.add(waiter) {
+                // Balance frameWaitArrived() even when teardown refuses a new wait.
+                GodotMainActorHooks.willResumeFrameWait()
+                continuation.resume(throwing: CancellationError())
             }
         }
     }

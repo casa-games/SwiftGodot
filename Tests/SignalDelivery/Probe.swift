@@ -18,8 +18,7 @@ private func burst() -> [Task<Void, Never>] {
     }
 }
 
-// Deliberately avoid GodotFrames in this probe. Frame continuations use a
-// separate scheduling allowance and have their own frame-phase tests.
+// Keep the signal-only measurements independent of frame scheduling.
 @GodotMainActor
 private func waitForListeners(_ object: SwiftGodot.Object, _ name: StringName, count: Int = 1) async {
     while object.getSignalConnectionList(signal: name).count < count {
@@ -89,6 +88,30 @@ private func checkWorkerEmission() async throws {
 }
 
 @GodotMainActor
+private func checkFrames() async throws {
+    let frames = GodotFrames()
+    try await frames.wait(frames: 2)
+    for _ in 0 ..< 4 {
+        // The compatibility fallback on macOS 14 has no TaskExecutor API.
+        let workers: [Task<Void, Never>]
+        if #available(macOS 15, *) {
+            workers = burst()
+        } else {
+            workers = []
+        }
+        let start = Engine.getProcessFrames()
+        try await frames.wait(frames: 3)
+        precondition(Engine.getProcessFrames() - start == 3)
+        precondition(OS.getThreadCallerId() == OS.getMainThreadId())
+        if #available(macOS 15, *) {
+            precondition(withUnsafeCurrentTask { $0?.unownedTaskExecutor == nil })
+        }
+        for worker in workers { await worker.value }
+    }
+    print("FRAMES four exact three-frame waits")
+}
+
+@GodotMainActor
 private func checkShutdown() async {
     // Leave an actor waiter pending across quit. A plain Object outlives the
     // scene tree, so only explicit cancellation can remove this listener.
@@ -116,6 +139,15 @@ private func checkShutdown() async {
     }
     await waitForListeners(object, "script_changed")
     (Engine.getMainLoop() as? SceneTree)?.quit()
+    do {
+        try await GodotFrames().wait(frames: 1_000)
+        print("UNEXPECTED completed frame wait after quit")
+    } catch is CancellationError {
+        precondition(OS.getThreadCallerId() == OS.getMainThreadId())
+        print("SHUTDOWN cancelled frame wait")
+    } catch {
+        print("UNEXPECTED frame error", error)
+    }
 }
 
 @_cdecl("swift_probe")
@@ -127,6 +159,7 @@ public func swift_probe(_ i: OpaquePointer?, _ l: OpaquePointer?, _ e: OpaquePoi
                 do {
                     try await checkDelivery()
                     try await checkWorkerEmission()
+                    try await checkFrames()
                     await checkShutdown()
                 } catch {
                     print("UNEXPECTED probe error", error)

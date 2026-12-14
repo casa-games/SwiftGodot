@@ -104,8 +104,10 @@ try await frames.wait(seconds: 0.5)             // process time, scaled by Engin
 try await frames.waitUntil { player.isOnFloor() }
 ```
 
-A frame wait targets the start of the frame, before node processing. If Swift's
-worker pool is busy the task may arrive late. See *Timing* below.
+A frame wait targets the start of the frame, before node processing. On iOS 18,
+macOS 15, visionOS 2 and later, SwiftGodot routes the frame continuation directly
+through the engine queue. The preference ends before your code resumes. Earlier
+systems can experience delayed frame waits under heavy worker load.
 
 Remember these rules:
 
@@ -234,9 +236,12 @@ tasks yourself while the scene is still running.
 
 - ``GodotMainActor`` runs queued jobs at frame start. On Godot 4.5 and later it
   runs another batch after `_process`. Jobs in one batch have no specified order.
-- Only frame waits use the 5 ms scheduling allowance. A pending async signal
-  cannot hold a live frame open. Use an immediate listener when processing must
-  finish inside an emission.
+- A scoped task executor keeps frame waits off the cooperative worker pool on
+  systems with `TaskExecutor` support. It also queues the continuation when it
+  originates on the engine thread so the clock can finish its tick first.
+- Only outstanding frame continuations use the 5 ms scheduling allowance. It
+  covers older systems and late arrivals. A pending async signal cannot hold a
+  live frame open. Use an immediate listener for work inside an emission.
 - With a custom `MainLoop` that has no `process_frame` signal, jobs run from the frame
   callback of the main loop, after `_process`.
 
@@ -257,7 +262,7 @@ versions it uses only the `process_frame` signal.
 
 **`GodotMainActor: frame waits exceeded 5 ms. Late jobs will run on a later drain.`**
 
-A frame continuation took too long to reach the actor through Swift's thread pool.
+A frame continuation took too long to reach the actor.
 This message appears once. The actor will run late jobs at its next opportunity.
 Avoid blocking cooperative worker threads with long synchronous work.
 
