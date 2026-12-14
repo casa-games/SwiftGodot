@@ -19,7 +19,9 @@ build-docs.log
 \#*
 /libgodot.xcframework/
 Package.resolved
+!/Package.resolved
 /.vscode
 .swiftpm/xcode/xcshareddata/xcschemes
 GeneratedForDebug/
 Tests/SwiftGodotTestProject/test_results.json
+scripts/__pycache__/

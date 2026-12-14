@@ -1,4 +1,4 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4.2
 
 import PackageDescription
 
@@ -10,7 +10,7 @@ let fixtureNames = [
 
 let package = Package(
     name: "RuntimeLifecycle",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("27.2.1")],
     products: fixtureNames.map {
         .library(name: $0, type: .dynamic, targets: [$0])
     },
@@ -20,7 +20,7 @@ let package = Package(
             name: $0,
             dependencies: [.product(name: "SwiftGodot", package: "SwiftGodot")],
             path: $0,
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v6)]
         )
     }
 )

@@ -92,20 +92,12 @@ private func checkFrames() async throws {
     let frames = GodotFrames()
     try await frames.wait(frames: 2)
     for _ in 0 ..< 4 {
-        // The compatibility fallback on macOS 14 has no TaskExecutor API.
-        let workers: [Task<Void, Never>]
-        if #available(macOS 15, *) {
-            workers = burst()
-        } else {
-            workers = []
-        }
+        let workers = burst()
         let start = Engine.getProcessFrames()
         try await frames.wait(frames: 3)
         precondition(Engine.getProcessFrames() - start == 3)
         precondition(OS.getThreadCallerId() == OS.getMainThreadId())
-        if #available(macOS 15, *) {
-            precondition(withUnsafeCurrentTask { $0?.unownedTaskExecutor == nil })
-        }
+        precondition(withUnsafeCurrentTask { $0?.unownedTaskExecutor == nil })
         for worker in workers { await worker.value }
     }
     print("FRAMES four exact three-frame waits")

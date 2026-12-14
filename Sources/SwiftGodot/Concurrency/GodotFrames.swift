@@ -35,7 +35,6 @@ final class FramesOwner: @unchecked Sendable {
 /// Route only the frame continuation's Swift runtime work through the engine
 /// queue. The resumed job retains its own cancellation state and task locals.
 /// Queue it even on the main thread so tick() finishes before any waiter runs.
-@available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
 private final class FrameWaitExecutor: TaskExecutor {
     static let shared = FrameWaitExecutor()
 
@@ -225,11 +224,7 @@ public struct GodotFrames: Sendable {
         try Task.checkCancellation()
         while true {
             do {
-                if #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *) {
-                    try await withTaskExecutorPreference(FrameWaitExecutor.shared) {
-                        try await suspendForFrame()
-                    }
-                } else {
+                try await withTaskExecutorPreference(FrameWaitExecutor.shared) {
                     try await suspendForFrame()
                 }
             } catch {

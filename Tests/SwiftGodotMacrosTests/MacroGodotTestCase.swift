@@ -97,7 +97,7 @@ class MacroGodotTestCase: XCTestCase {
             return
         }
         
-        guard let output = try? String(contentsOf: outputResource) else {
+        guard let output = try? String(contentsOf: outputResource, encoding: .utf8) else {
             XCTFail("Failed to read expected data for \(name)")
             return
         }

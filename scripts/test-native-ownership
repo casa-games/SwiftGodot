@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+from apple_probe import swift_compiler
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "Tests" / "NativeOwnership"
 ACTIONS = ("read", "direct", "adopt", "same", "free", "variant", "wrap")
@@ -25,7 +27,7 @@ def build_fixture(directory, modules):
         shutil.copy2(FIXTURE / name, project)
     shutil.copy2(modules / "libSwiftGodotRuntime.dylib", project)
     subprocess.run([
-        "swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library",
+        *swift_compiler(),
         "-I", modules, "-I", ROOT / "Sources/GDExtension/include",
         "-L", project, "-lSwiftGodotRuntime", "-Xlinker", "-rpath", "-Xlinker", "@loader_path",
         "-emit-library", "-module-name", "Probe", FIXTURE / "Probe.swift",

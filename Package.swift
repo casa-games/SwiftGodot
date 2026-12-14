@@ -1,4 +1,4 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4.2
 
 import CompilerPluginSupport
 import PackageDescription
@@ -43,12 +43,12 @@ let extensionApiJsonTargetName = useVendoredModuleNames ? "XogotExtensionApiJson
 let extensionApiProductName = useVendoredModuleNames ? "XogotExtensionApi" : "ExtensionApi"
 
 var dependencies: [Package.Dependency] = [
-    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
-    .package(url: "https://github.com/swiftlang/swift-syntax", from: "603.0.2"),
+    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+    .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
 ]
 
 if Context.environment["GENERATE_DOCS"] == "1" {
-    dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.3.0"))
+    dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.5.0"))
 }
 
 let swiftGodotModuleAliases: [SwiftSetting] = useVendoredModuleNames ? [
@@ -391,9 +391,9 @@ var targets: [Target] = [
 let package = Package(
     name: swiftGodotPackageName,
     platforms: [
-        .macOS(.v14),
-        .iOS (.v17),
-        .visionOS(.v26)
+        .macOS("27.2.1"),
+        .iOS("27.2"),
+        .visionOS("27.2")
     ],
     products: products,
     traits: [

@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+from apple_probe import swift_compiler
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "Tests/EditorBindings"
 
@@ -28,7 +30,7 @@ def main():
         (project / ".godot").mkdir()
         (project / ".godot/extension_list.cfg").write_text("res://Probe.gdextension\n")
         subprocess.run([
-            "swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library",
+            *swift_compiler(),
             "-I", modules, "-I", ROOT / "Sources/GDExtension/include",
             "-L", project, "-lSwiftGodot", "-Xlinker", "-rpath", "-Xlinker", "@loader_path",
             "-load-plugin-executable", f"{modules}/SwiftGodotMacroLibrary#SwiftGodotMacroLibrary",

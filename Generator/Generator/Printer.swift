@@ -140,7 +140,7 @@ class Printer {
     func save(_ file: String) {        
         let output = (addPreamble ? Self.preambleText : "") + result
 
-        let existing = try? String(contentsOfFile: file)
+        let existing = try? String(contentsOfFile: file, encoding: .utf8)
         if existing != output {
             try! output.write(toFile: file, atomically: false, encoding: .utf8)
         }
@@ -187,12 +187,7 @@ final class PrinterFactory {
                 .joined(separator: "\n")
             let output = Printer.preambleText + combined
 
-            let url: URL
-            if #available(iOS 17.0, *) {
-                url = URL(fileURLWithPath: root).appending(path: "SwiftGodot\(letter).swift")
-            } else {
-                url = URL(fileURLWithPath: "\(root)/SwiftGodot\(letter).swift)")
-            }
+            let url = URL(fileURLWithPath: root).appending(path: "SwiftGodot\(letter).swift")
             let existing = try? String(contentsOf: url, encoding: .utf8)
             if existing != output {
                 try? output.write(to: url, atomically: false, encoding: .utf8)
