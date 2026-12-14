@@ -2,7 +2,7 @@
 .godot/
 .derived-data-log*
 .DS_Store
-/.build
+.build/
 /.build-tools
 /.index-build
 /Packages
