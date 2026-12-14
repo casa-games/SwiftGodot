@@ -14,7 +14,7 @@ as a low-level framework to manually connect to signals and a mechanism to
 define your own signals.
 
 Objects that emit signals typically do so by using the ``Object/emit(signal:)`` 
-method (or the lower-level ``Object/emitSignal(signal:_:)``
+method (or the lower-level `Object.emitSignal(signal:_:)`
 function) which takes as a parameter the ``StringName`` of the signal as well
 as an optional list of additional arguments.   And users can connect to those
 signals and direct a method to be invoked when they are raised.
@@ -316,7 +316,7 @@ on the signal's property. If the signal takes arguments, the emit() method
 will accept arguments of the correct types.
 
 You can also use this method to emit built-in signals on a foreign object,
-such as the ``ready`` signal on a ``Node`` instance, to pretend the object
+such as the `ready` signal on a ``Node`` instance, to pretend the object
 triggered that signal.
 
 I will not pass any judgement on this, I merely want to empower you to get the 

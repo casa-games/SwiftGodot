@@ -40,9 +40,9 @@ The default build targets one engine lifetime. `with_multi_process` changes hand
 | --- | --- |
 | Finish before an engine-thread emitter returns | Use `try signal.connectImmediate { … }` on `GodotMainActor`. Retain the token and disconnect it. Worker emission into this listener traps. |
 | Receive one payload, including from a worker | Use `try await signal.emitted`. Decoding happens with the caller's isolation. Worker scheduling can put the continuation several frames later. |
-| Advance with the frame clock | Use `GodotFrames.next()`. Only explicit frame waits participate in the 5 ms scheduling allowance. A timeout logs a diagnostic and leaves late jobs for a later drain. |
+| Advance with the frame clock | Use `GodotFrames.next()`. The live queue never pauses to wait for arrivals. |
 
-On macOS 15 and iOS 18 or later, the frame suspension uses a scoped task executor to resume through Godot’s queue even when Swift workers are occupied. The preference ends before application code resumes. Older systems retain the bounded scheduling fallback.
+A scoped task executor resumes frame waits through Godot’s queue. It yields the preference before application code runs. The queue counts cancellations before dequeuing them and resumes them after unlocking.
 
 During shutdown, the executor rejects new actor waits, cancels pending ones and allows up to 250 ms for outstanding continuations to arrive. Callers on other actors own their cancellation. See [concurrency](Sources/SwiftGodot/SwiftGodot.docc/Concurrency.md) and the [contention probe](Tests/SignalDelivery/README.md).
 
@@ -54,7 +54,7 @@ The generator rejects unexpected argument types. Its explicit native-pointer exc
 
 ## Verification on Apple silicon
 
-Use Swift 6.4.2 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
+Use `make verify` for the locked suite. For individual checks, use Swift 6.4.2 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
 
 ```sh
 set -eu
@@ -87,4 +87,4 @@ check_runtime trait-release -c release --traits with_multi_process --scratch-pat
 
 Use [the shared-runtime fixtures](Tests/RuntimeLifecycle/README.md) for two extensions sharing one runtime and the deliberately retained default resource. Keep this diagnostic fixture separate from the zero-leak ownership gate. Some [headless engine tests](TESTING.md) intentionally emit errors for invalid inputs. Check the failure count and verbose shutdown output separately.
 
-Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh source` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.2 optimizer path that the simulator Debug build misses.
+Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.2 optimizer path that the simulator Debug build misses.

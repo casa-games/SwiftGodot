@@ -104,10 +104,7 @@ try await frames.wait(seconds: 0.5)             // process time, scaled by Engin
 try await frames.waitUntil { player.isOnFloor() }
 ```
 
-A frame wait targets the start of the frame, before node processing. On iOS 18,
-macOS 15, visionOS 2 and later, SwiftGodot routes the frame continuation directly
-through the engine queue. The preference ends before your code resumes. Earlier
-systems can experience delayed frame waits under heavy worker load.
+A frame wait targets the start of the frame, before node processing. A scoped executor routes the continuation through the engine queue. The preference ends before your code resumes.
 
 Remember these rules:
 
@@ -239,9 +236,7 @@ tasks yourself while the scene is still running.
 - A scoped task executor keeps frame waits off the cooperative worker pool on
   systems with `TaskExecutor` support. It also queues the continuation when it
   originates on the engine thread so the clock can finish its tick first.
-- Only outstanding frame continuations use the 5 ms scheduling allowance. It
-  covers older systems and late arrivals. A pending async signal cannot hold a
-  live frame open. Use an immediate listener for work inside an emission.
+- A live frame never waits for an outstanding continuation. A cancellation reserves its handoff under the queue lock before resuming outside the lock. Only shutdown waits for arrivals, for up to 250 ms.
 - With a custom `MainLoop` that has no `process_frame` signal, jobs run from the frame
   callback of the main loop, after `_process`.
 
@@ -259,12 +254,6 @@ versions it uses only the `process_frame` signal.
 | Custom `MainLoop` without `process_frame` | Supported | Not supported, jobs do not run |
 
 ### Messages in the log
-
-**`GodotMainActor: frame waits exceeded 5 ms. Late jobs will run on a later drain.`**
-
-A frame continuation took too long to reach the actor.
-This message appears once. The actor will run late jobs at its next opportunity.
-Avoid blocking cooperative worker threads with long synchronous work.
 
 **`GodotMainActor: shutdown timed out with … pending signal waits and … frame waits`**
 

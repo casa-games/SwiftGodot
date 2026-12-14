@@ -205,7 +205,7 @@ let demo = Input.shared.joyConnectionChanged.connect { device, connected in
 
 SwiftGodot generally exposes a Swift-string based API, but there are some
 convenience methods that you might have come to expect from the Godot String
-(things like ``GString/validateFilename``, those APIs are available in the
+(things like `GString.validateFilename`, those APIs are available in the
 ``GString`` class).
 
 ## Callable

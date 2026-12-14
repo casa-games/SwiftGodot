@@ -213,7 +213,7 @@ Godot, though they still apply when the method is called directly from Swift.
 
 ### Surfacing Properties and Variables
 
-To surface properties and variables, use the ``Export`` attribute on them.
+To surface properties and variables, use the `Export` attribute on them.
 
 The simplest use case works like this:
 
