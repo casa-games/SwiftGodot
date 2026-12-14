@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Exercise the Swift editor virtual through Godot's FileSystem dock on macOS."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "Tests/EditorBindings"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", default="godot")
+    parser.add_argument("--bin-path", type=Path, required=True, help="SwiftPM products for SwiftGodot")
+    args = parser.parse_args()
+    modules = args.bin_path.resolve(strict=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        project = directory / "editor"
+        home = directory / "home"
+        home.mkdir()
+        shutil.copytree(FIXTURE, project, ignore=shutil.ignore_patterns("*.swift", ".godot"))
+        shutil.copy2(modules / "libSwiftGodot.dylib", project)
+        (project / ".godot").mkdir()
+        (project / ".godot/extension_list.cfg").write_text("res://Probe.gdextension\n")
+        subprocess.run([
+            "swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library",
+            "-I", modules, "-I", ROOT / "Sources/GDExtension/include",
+            "-L", project, "-lSwiftGodot", "-Xlinker", "-rpath", "-Xlinker", "@loader_path",
+            "-load-plugin-executable", f"{modules}/SwiftGodotMacroLibrary#SwiftGodotMacroLibrary",
+            "-emit-library", "-module-name", "EditorProbe", FIXTURE / "Probe.swift",
+            "-o", project / "libProbe.dylib",
+        ], check=True)
+        result = subprocess.run(
+            [args.godot, "--headless", "--editor", "--path", project, "--quit-after", "55"],
+            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90
+        )
+        if (result.returncode or result.stdout.splitlines().count("SWIFT_EDITOR_CALLBACKS_OK") != 1
+                or re.search(r"ERROR:|WARNING:|runtime error:|crashed", result.stdout)):
+            print(result.stdout)
+            raise SystemExit("Editor callback verification failed")
+        print("Godot dispatched 3 Swift editor callbacks with valid, retained selections.")
+
+
+if __name__ == "__main__":
+    main()
