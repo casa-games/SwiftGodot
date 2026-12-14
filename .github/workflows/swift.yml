@@ -1,8 +1,5 @@
 name: Apple bindings
 on:
-  pull_request:
-  push:
-    branches: [main, codex/swift6, codex/source-preview]
   workflow_dispatch:
 
 permissions:
