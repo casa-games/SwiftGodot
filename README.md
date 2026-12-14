@@ -1,6 +1,9 @@
-## Casa Games · Swift 6 source fork
+## Casa Games · Swift 6 for Godot 4.8
 
-This branch targets Godot 4.8 stable. See [Swift 6 integration](SWIFT6.md) for source setup, isolation, API changes and verification. The original project links below refer to upstream.
+This source fork of [SwiftGodot](https://github.com/migueldeicaza/SwiftGodot)
+targets Godot 4.8 stable on Apple silicon. For a SwiftUI app on iPhone, start with
+[SwiftGodotKit](https://github.com/casa-games/SwiftGodotKit). For bindings,
+actor isolation, API changes and verification, see [Swift 6 integration](SWIFT6.md).
 
 <div align="center">
   <h1>SwiftGodot</h1>
@@ -8,13 +11,10 @@ This branch targets Godot 4.8 stable. See [Swift 6 integration](SWIFT6.md) for s
 </div>
 <br>
 
-[![SwiftPM compatible](https://img.shields.io/badge/spm-compatible-brightgreen.svg?style=flat)](https://swift.org/package-manager)
-![Platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Linux%20%7C%20macOS%20%7C%20Windows-333333.svg?style=flat)
-[![Swift Package Index](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmigueldeicaza%2FSwiftGodot%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/migueldeicaza/SwiftGodot)
-[![License](https://img.shields.io/badge/license-MIT-lightgrey.svg?maxAge=2592000)](https://raw.githubusercontent.com/migueldeicaza/SwiftGodot/main/LICENSE)
+[Swift Package Manager](Package.swift) · macOS 27.2.1 · iOS 27.2 · [MIT license](LICENSE)
 
 SwiftGodot provides Swift language bindings for the Godot 4.8 game
-engine using the new [GDExtension](https://docs.godotengine.org/en/stable/tutorials/scripting/gdextension/what_is_gdextension.html) system.   Support for older versions of Godot is available on branches.
+engine using the [GDExtension](https://docs.godotengine.org/en/stable/tutorials/scripting/gdextension/what_is_gdextension.html) system.
 
 SwiftGodot can be used to either build an extension that can be added
 to an existing Godot project, where your code is providing services
@@ -22,7 +22,9 @@ to the game engine, or it can be used as an API with SwiftGodotKit
 which embeds Godot as an application that is driven directly from
 Swift.
 
-Tutorials and Documentation:
+## Upstream tutorials and community examples
+
+These resources describe the wider SwiftGodot project. Their installation steps and API versions can differ from this fork.
 
 * [Meet Swift Godot](https://migueldeicaza.github.io/SwiftGodotDocs/documentation/swiftgodot)
 * [SwiftGodot API Documentation](https://migueldeicaza.github.io/SwiftGodotDocs/documentation/swiftgodot/)
@@ -61,15 +63,6 @@ in the target `SwiftGodotRuntime`, or you can choose to use the traditional
 
 [Learn More about the
 rationale](https://github.com/migueldeicaza/SwiftGodot/discussions/741). 
-
-# Quickly Getting Started
-
-The [SwiftGodotKick](https://github.com/EstevanBR/SwiftGodotKick) project can create a skeleton template
-GDExtension with Swift, as well as a standalone SwiftGodotKit project that can be used to quickly
-iterate on your game on MacOS.
-
-[SwiftGodotCLI](https://github.com/johnsusek/SwiftGodotCLI) is a command-line tool that lets you build and run
-SwiftGodot code directly without any manual Godot project setup.
 
 # Supported platforms
 
@@ -200,52 +193,28 @@ let package = Package(
 )
 ```           
 
-## Bundling Your Extension
+## Bundling a macOS extension
 
-To make your extension available to Godot, you will need to 
-build the binaries for all of your target platforms, as well
-as creating a `.gdextension` file that lists this payload, 
-along with the entry point you declared above.
+Create `MyFirstGame.gdextension` in the Godot project. The entry symbol
+must match the name you registered in Swift. This example uses the same
+library names for both configurations.
 
-You would create something like this in a file called
-`MyFirstGame.gdextension`:
-
-```yml
+```ini
 [configuration]
 entry_symbol = "swift_entry_point"
-compatibility_minimum = 4.2
+compatibility_minimum = "4.8"
 
 [libraries]
-macos.debug = "res://bin/MyFirstGame"
-macos.release = "res://bin/MyFirstGame"
-windows.debug.x86_32 = "res://bin/MyFirstGame"
-windows.release.x86_32 = "res://bin/MyFirstGame"
-windows.debug.x86_64 = "res://bin/MyFirstGame"
-windows.release.x86_64 = "res://bin/MyFirstGame"
-linux.debug.x86_64 = "res://bin/MyFirstGame"
-linux.release.x86_64 = "res://bin/MyFirstGame"
-linux.debug.arm64 = "res://bin/MyFirstGame"
-linux.release.arm64 = "res://bin/MyFirstGame"
-linux.debug.rv64 = "res://bin/MyFirstGame"
-linux.release.rv64 = "res://bin/MyFirstGame"
-android.debug.x86_64 = "res://bin/MyFirstGame"
-android.release.x86_64 = "res://bin/MyFirstGame"
-android.debug.arm64 = "res://bin/MyFirstGame"
-android.release.arm64 = "res://bin/MyFirstGame"
+macos = "res://bin/libMyFirstGame.dylib"
+
+[dependencies]
+macos = {"res://bin/libSwiftGodot.dylib": "", "res://bin/libSwiftGodotRuntime.dylib": ""}
 ```
 
-In the example above, the extension always expects the 
-platform specific payload to be called "MyFirstGame", 
-regardless of the platform.   If you want to distribute
-your extension to other users and have a single payload,
-you will need to manually set different names for those.
-
-## Installing your Extension
-
-You need to copy both the new `.gdextension` file into 
-an existing project, along with the resources it references.
-
-Once it is there, Godot will load it for you.
+Build the Swift package and copy the three libraries from the same build
+configuration into the Godot project's `bin/` directory. Open the project
+in the Godot 4.8 stable editor. The [test extension](Tests/SwiftGodotTestProject/SwiftTests.gdextension)
+shows how to declare separate debug and release entries.
 
 ## Using your Extension
 
