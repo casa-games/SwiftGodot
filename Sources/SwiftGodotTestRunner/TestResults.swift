@@ -51,3 +51,22 @@ struct TestResults: Codable {
     let summary: TestSummary
     let suites: [TestSuiteResult]
 }
+
+extension TestResults {
+    func validate(log: String) throws {
+        let tests = suites.flatMap(\.tests)
+        guard version == "1.0", !tests.isEmpty, summary.total == tests.count,
+              summary.passed == tests.count, summary.skipped == 0, summary.failed == 0,
+              tests.allSatisfy({ $0.status == .passed && $0.failure == nil }) else {
+            throw RunnerFailure("Empty, inconsistent or failing test results")
+        }
+        guard Set(suites.map(\.name)).count == suites.count,
+              suites.allSatisfy({ !$0.tests.isEmpty && Set($0.tests.map(\.name)).count == $0.tests.count }) else {
+            throw RunnerFailure("Duplicate tests or empty suites")
+        }
+        let expected = "Tests completed: \(summary.total) passed, 0 failed, 0 skipped"
+        guard log.split(whereSeparator: \.isNewline).filter({ $0 == expected }).count == 1 else {
+            throw RunnerFailure("Godot completion marker does not match results")
+        }
+    }
+}
