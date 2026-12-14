@@ -26,6 +26,10 @@ For an application that directly calls Godot APIs, select the `SwiftGodot` produ
 
 The unused public callback pointers and temporary property-list cache fields on `Wrapped` were removed. Property callbacks now return explicitly allocated buffers retained through the corresponding free operation. `RawArguments` no longer conforms to `Sendable`. The generated class name cache is immutable. The SwiftUI host can still install its `ExtensionInterface` through `setExtensionInterface`.
 
+## API coverage
+
+Godot 4.8 declares one argument using the `typeddictionary::` spelling, `EditorContextMenuPlugin._get_menu_options` with a `StringName` key and a `Variant` value. The upstream generator skips this virtual editor callback and prints a diagnostic during generation. Swift's existing `TypedDictionary` collection is available. Calling through this particular callback still needs generator support and an editor test that exercises borrowed dictionary storage.
+
 ## Verification
 
 Run from this checkout with an Apple Swift 6.4.2 toolchain.
@@ -33,6 +37,13 @@ Run from this checkout with an Apple Swift 6.4.2 toolchain.
 ```sh
 swift build --target SwiftGodot
 swift test --no-parallel
+swift run SwiftGodotTestRunner  # with godot 4.8 on PATH
 ```
 
 The [engine test runner](TESTING.md) requires a matching Godot executable. Use a separate host test for iOS rendering, app lifecycle, signal delivery and touch. A source package build cannot validate those behaviors. For a new release, compare the checked-in Godot API with the target engine, audit generator output and rerun both the package and host tests.
+
+### Local baseline on Apple silicon
+
+The Swift 6.4.2 Debug build and 126 XCTest cases passed with zero compiler warnings. The Godot 4.8 stable headless extension passed 556 tests across 65 suites with no skips. The property list leak check verifies the actual custom callback, also passes in isolation and no longer leaves a node in ObjectDB.
+
+Several tests deliberately exercise invalid input and print engine errors. Verbose shutdown also reported 63 unclaimed StringNames, including class names. Before supporting multiple engine lifetimes in one process, trace those references through teardown and verify repeated startup separately.

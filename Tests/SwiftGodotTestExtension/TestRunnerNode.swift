@@ -147,7 +147,9 @@ public class TestRunnerNode: Node {
         // Register Godot subclasses needed by this suite. They are torn down
         // later by deregisterTypes(), once every queue_free'd test instance has
         // actually been freed — not here, where instances may still be pending.
+        // Suites can share fixtures, but the registration lives for the entire run.
         for subclass in suiteType.registeredTypes {
+            guard !registeredSubclasses.contains(where: { $0 == subclass }) else { continue }
             register(type: subclass)
             registeredSubclasses.append(subclass)
         }
