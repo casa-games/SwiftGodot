@@ -1,3 +1,7 @@
+## Casa Games · Swift 6 source fork
+
+This branch targets Godot 4.8 stable. See [Swift 6 integration](SWIFT6.md) for source setup, isolation, API changes and verification. The original project links and binary release instructions below refer to upstream.
+
 <div align="center">
   <h1>SwiftGodot</h1>
   <img src="Resources/SwiftGodotLogo.svg" width="200">
