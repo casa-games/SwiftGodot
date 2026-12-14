@@ -460,8 +460,10 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     let inlineAttribute: String?
     let documentationVisibilityAttribute: String?
     if let methodHash = method.optionalHash {
-        // get_class and unreference are also called by Wrapped
-        let staticVarVisibility = if bindName != "method_get_class" && bindName != "method_unreference" { "fileprivate" } else { "" }
+        // Wrapped needs these bindings while managing native handles without a live wrapper.
+        let runtimeBinding = (className == "Object" && bindName == "method_get_class")
+            || (className == "RefCounted" && ["method_unreference", "method_get_reference_count"].contains(bindName))
+        let staticVarVisibility = runtimeBinding ? "" : "fileprivate"
         switch generatedMethodKind {
         case .classMethod:
             p.staticProperty(visibility: staticVarVisibility, isStored: true, name: bindName, type: "GDExtensionMethodBindPtr") {
