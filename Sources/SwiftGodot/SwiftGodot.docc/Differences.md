@@ -205,7 +205,7 @@ let demo = Input.shared.joyConnectionChanged.connect { device, connected in
 
 SwiftGodot generally exposes a Swift-string based API, but there are some
 convenience methods that you might have come to expect from the Godot String
-(things like ``GString/validateFilename``, those APIs are available in the
+(things like `GString.validateFilename`, those APIs are available in the
 ``GString`` class).
 
 ## Callable
@@ -320,12 +320,11 @@ static type information, so it yields `[Variant?]`.
   `SignalAwaitError.targetUnavailable`. In GDScript such an `await` never resumes.
 - **Mismatched arguments end the wait.** If the signal fires with arguments that do not
   convert to its declared Swift types, the await throws `SignalAwaitError.payloadMismatch`.
-- **Resumption thread.** GDScript always resumes on the main thread. Swift resumes on the
-  actor you awaited from, so a bare `Task { }` resumes on the cooperative pool, where
-  touching the scene tree is not safe. Use `Task { @GodotMainActor in }`.
-- **Resumption time.** GDScript resumes inside the `emit` call. Swift resumes when
-  ``GodotMainActor`` next runs its jobs. If the code is already on ``GodotMainActor`` that's right after the emitting code.
-  Otherwise it happens after `_process`, which can be the next frame if it's emitted late. Prior to Godot 4.5, it will always be at the
-  start of the next frame.
+- **Resumption thread.** Swift resumes on the caller's actor. A task without actor
+  isolation can resume on a cooperative worker. Use `Task { @GodotMainActor in ... }`
+  for code that touches the scene tree.
+- **Resumption time.** The task waiting on `.emitted` may resume in a later frame.
+  For a typed signal known to fire on the engine thread, use `try signal.connectImmediate`
+  to run a synchronous handler inside the emission. Keep the token to disconnect it.
 
 See <doc:Concurrency> for frame waits and tasks that follow a node.

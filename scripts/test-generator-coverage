@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Compare the emitted Swift class API with the pinned Godot extension_api.json."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+API = ROOT / "Sources/ExtensionApi/extension_api.json"
+EDITOR = "EditorContextMenuPlugin"
+SUPPORTED_POINTERS = {"AudioFrame*", "const AudioFrame*", "const int32_t*", "const void*"}
+
+
+def generate(binary, api_file, output, *, filters=(), error=None):
+    output.mkdir()
+    result = subprocess.run(
+        [binary, api_file, output, "--enable-static-caches", *filters],
+        cwd=output, text=True, capture_output=True, timeout=90,
+    )
+    if error:
+        if result.returncode <= 0 or error not in result.stderr:
+            raise SystemExit(f"Expected generator rejection {error!r}, got {result.returncode}: {result.stderr}")
+    elif result.returncode:
+        raise SystemExit(result.stdout + result.stderr)
+    return output / "generated"
+
+
+def differences(cls, source, expected, virtual):
+    # Require the bind and, for virtual methods, both the dispatch edge and the actual proxy.
+    bindings = set(re.findall(r'var methodName = FastStringName\("(\w+)"\)', source))
+    calls = set(re.findall(r'gi\.object_method_bind_\w+\((?:\w+\.)?method_(\w+)\b', source))
+    cases = re.findall(r'case "(\w+)":\s+return _' + cls + r'_proxy(\w+)', source)
+    dispatch = {name for name, destination in cases if name == destination}
+    proxies = set(re.findall(r'func _' + cls + r'_proxy(\w+)\s*\(', source))
+    for kind, emitted, required in (("binding", bindings, expected),
+                                    ("call", calls, expected),
+                                    ("dispatch", dispatch, virtual),
+                                    ("proxy", proxies, virtual)):
+        for key in sorted(required ^ emitted):
+            change = "missing" if key in required else "unexpected"
+            yield f"{change} {kind} for {cls}.{key}"
+
+
+def check_api(api, *directories):
+    missing = []
+    methods = callbacks = excluded = 0
+    for entry in api["classes"]:
+        cls = entry["name"]
+        sources = [path / f"{cls}.swift" for path in directories if (path / f"{cls}.swift").is_file()]
+        if len(sources) != 1:
+            missing.append(f"Expected exactly one binding file for {cls}, found {len(sources)}")
+            continue
+        source = sources[0].read_text()
+        expected = set()
+        virtual = set()
+        for method in entry.get("methods", []):
+            # Independent of the generator's explicit list of reviewed pointer methods.
+            if any("*" in arg["type"] and arg["type"] not in SUPPORTED_POINTERS
+                   for arg in method.get("arguments", [])):
+                excluded += 1
+                continue
+            expected.add(method["name"])
+            if method["is_virtual"]:
+                virtual.add(method["name"])
+        methods += len(expected)
+        callbacks += len(virtual)
+        missing.extend(differences(cls, source, expected, virtual))
+        if cls == EDITOR:
+            # A missing dispatch arm must fail even if the Swift method and proxy still exist.
+            broken = source.replace('case "_get_menu_options":', '')
+            if list(differences(cls, broken, expected, virtual)) != [
+                f"missing dispatch for {EDITOR}._get_menu_options"
+            ]:
+                missing.append("The negative control for missing dispatch failed")
+    if excluded != 48:
+        missing.append(f"Expected 48 reviewed pointer exclusions, found {excluded}")
+    if missing:
+        raise SystemExit("\n".join(missing))
+    print(f'{len(api["classes"])} classes, {methods} binds, {callbacks} virtuals, {excluded} pointer exclusions.')
+
+
+def check_dictionary(generated, swift_type):
+    source = (generated / f"{EDITOR}.swift").read_text()
+    for text in (f"open func _getMenuOptions(data: {swift_type})",
+                 "withUnsafePointer(to: data.dictionary.content)",
+                 f"try? {swift_type}._fromRawArgument(raw_0)"):
+        if text not in source:
+            raise SystemExit(f"{EDITOR} missing {text}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--generator", type=Path, default=ROOT / ".build/debug/Generator")
+    parser.add_argument("--plugin-outputs", type=Path,
+                        help="Also check split SwiftPM outputs in .build/plugins/outputs (per-file mode)")
+    args = parser.parse_args()
+    binary = args.generator.resolve(strict=True)
+    api = json.loads(API.read_bytes())
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        generated = generate(binary, API, directory / "pinned")
+        check_api(api, generated)
+        check_dictionary(generated, "TypedDictionary<StringName, Variant?>")
+
+        if args.plugin_outputs:
+            split = []
+            for target in ("SwiftGodotRuntime", "SwiftGodot"):
+                paths = list(args.plugin_outputs.glob(
+                    f"*/{target}/destination/CodeGeneratorPlugin/GeneratedSources/{target}/generated"
+                ))
+                if len(paths) != 1:
+                    raise SystemExit(f"Expected one generated directory for {target} under {args.plugin_outputs}")
+                split.extend(paths)
+            print("SwiftPM split targets:", end=" ")
+            check_api(api, *split)
+
+        # Exercise the shared mapping on a different key/value pair and prove that
+        # unsupported argument types fail generation instead of dropping the method.
+        editor = next(cls for cls in api["classes"] if cls["name"] == EDITOR)
+        method = next(m for m in editor["methods"] if m["name"] == "_get_menu_options")
+        fixture = directory / "extension_api.json"
+        classes = directory / "classes.txt"
+        classes.write_text(EDITOR + ".swift")
+        available = directory / "available.txt"
+        available.write_text("\n".join(cls["name"] + ".swift" for cls in api["classes"]))
+        filters = ["--class-filter", classes, "--available-class-filter", available]
+        argument = method["arguments"][0]
+        argument["type"] = "typeddictionary::int;Node"
+        fixture.write_text(json.dumps(api))
+        generated = generate(binary, fixture, directory / "alternate", filters=filters)
+        check_dictionary(generated, "TypedDictionary<Int64, Node?>")
+
+        for index, typename in enumerate(("typeddictionary::StringName", "unknown::StringName;Variant",
+                                          "const uint8_t*")):
+            argument["type"] = typename
+            fixture.write_text(json.dumps(api))
+            error = f"Cannot generate {EDITOR}._get_menu_options (data: {typename})"
+            generate(binary, fixture, directory / str(index), filters=filters, error=error)
+        print("Typed dictionaries, missing dispatch and unsupported argument controls passed.")
+
+
+if __name__ == "__main__":
+    main()

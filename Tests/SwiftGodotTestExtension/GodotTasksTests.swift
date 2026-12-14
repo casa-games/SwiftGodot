@@ -30,7 +30,8 @@ func waitUntil(frames limit: Int = 120, _ what: String, file: StaticString = #fi
     }
 }
 
-/// Starts tasks from nonisolated code capturing non-Sendable state, as a node's callbacks do.
+/// Mutable task observations share the engine executor with the tasks.
+@GodotMainActor
 final class TaskRecorder {
     var events: [String] = []
     var ready = false
@@ -61,7 +62,12 @@ final class TaskRecorder {
     func startAwaitingRename(of other: Node) {
         tasks.run("signal") { frames in
             self.events.append("signal started")
-            try await frames.wait(for: other.renamed)
+            do {
+                try await frames.wait(for: other.renamed)
+            } catch let cancellation as CancellationError {
+                self.events.append("signal cancelled")
+                throw cancellation
+            }
             self.events.append("signal done")
         }
     }
@@ -74,7 +80,7 @@ final class TaskRecorder {
 }
 
 @SwiftGodotTestSuite
-final class GodotTasksTests {
+final class GodotTasksTests: Sendable {
     @GodotMainActor
     private func makeOwner() throws -> Node {
         let owner = Node()
@@ -154,6 +160,48 @@ final class GodotTasksTests {
     }
 
     @GodotMainActor
+    public func testCancellationPredicateCanInspectAndReplaceATask() async throws {
+        let owner = try makeOwner()
+        let recorder = TaskRecorder(owner: owner)
+        recorder.startWaiting()
+        recorder.tasks.cancel { name in
+            assertTrue(recorder.tasks.isRunning(name))
+            recorder.startWaiting(name)
+            return true
+        }
+        recorder.ready = true
+        try await waitUntil("replacement finished") { recorder.events.count == 2 }
+        assertEqual(recorder.events, ["wait started", "wait done"])
+        try await dispose(owner)
+    }
+
+    @GodotMainActor
+    public func testWorkerCancellationFinishesWhileOwnerStaysPaused() async throws {
+        let owner = try makeOwner()
+        let recorder = TaskRecorder(owner: owner)
+        let tasks = recorder.tasks
+        for n in 0 ..< 12 {
+            tasks.run("paused-\(n)") { frames in
+                recorder.events.append("started")
+                do {
+                    try await frames.wait(frames: 1000)
+                    fail("cancelled task continued")
+                } catch is CancellationError {
+                    assertTrue(isGodotMainThread())
+                    recorder.events.append("cancelled")
+                }
+            }
+        }
+        try await waitUntil("all tasks registered") { recorder.events.count == 12 }
+        owner.processMode = .disabled
+        try await waitFrames(1)
+        await Task.detached { tasks.cancelAll() }.value
+        try await waitUntil("every paused wait delivered cancellation") { recorder.events.count == 24 }
+        assertEqual(recorder.events.filter { $0 == "cancelled" }.count, 12)
+        try await dispose(owner)
+    }
+
+    @GodotMainActor
     public func testWaitsPauseWithTheOwner() async throws {
         let owner = try makeOwner()
         let recorder = TaskRecorder(owner: owner)
@@ -215,10 +263,15 @@ final class GodotTasksTests {
         owner.queueFree()
         try await waitFrames(1)
         assertFalse(recorder.tasks.isRunning("signal"), "freeing the owner cancelled the task")
+        // Removing the task is immediate. The cancelled wait disconnects on
+        // the caller's actor before it throws, which can be a later frame.
+        try await waitUntil("the signal wait to throw cancellation") {
+            recorder.events.last == "signal cancelled"
+        }
         assertEqual(other.getSignalConnectionList(signal: "renamed").count, 0, "the cancelled await disconnected")
         other.renamed.emit()
         try await waitFrames(2)
-        assertEqual(recorder.events, ["signal started"], "the rest of the task didn't run")
+        assertEqual(recorder.events, ["signal started", "signal cancelled"], "the rest of the task didn't run")
         other.queueFree()
     }
 

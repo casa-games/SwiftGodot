@@ -65,8 +65,11 @@ public class TestRunnerNode: Node {
     @Callable
     func runTests() {
         print("[TestRunnerNode] runTests() called")
+        // The runner stays owned by Godot. Transfer only its ID to the actor.
+        let id = Int64(bitPattern: UInt64(getInstanceId()))
         Task { @GodotMainActor in
-            await runTestsAndReport()
+            guard let runner = GD.instanceFromId(instanceId: id) as? TestRunnerNode else { return }
+            await runner.runTestsAndReport()
         }
     }
 
@@ -144,7 +147,9 @@ public class TestRunnerNode: Node {
         // Register Godot subclasses needed by this suite. They are torn down
         // later by deregisterTypes(), once every queue_free'd test instance has
         // actually been freed — not here, where instances may still be pending.
+        // Suites can share fixtures, but the registration lives for the entire run.
         for subclass in suiteType.registeredTypes {
+            guard !registeredSubclasses.contains(where: { $0 == subclass }) else { continue }
             register(type: subclass)
             registeredSubclasses.append(subclass)
         }

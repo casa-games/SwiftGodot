@@ -16,10 +16,10 @@ You can create ``Variant``s from types that conform to the
 
 This includes the following types:
 
-* Godot's native types: ``GString``, ``Vector``, ``Rect``, ``Transform``, ``Plane``, ``Quaternion``,
-  ``AABB``,  ``Basis``, ``Projection``, ``Int64``, ``NodePaths``, ``RIDs``, ``Callable``, ``VariantDictionary``, ``Array``
+* Godot's native types: ``GString``, `Vector`, `Rect`, `Transform`, ``Plane``, ``Quaternion``,
+  ``AABB``,  ``Basis``, ``Projection``, `Int64`, `NodePaths`, `RIDs`, ``Callable``, ``VariantDictionary``, `Array`
   and PackedArrays.  
-* Swift types that SwiftGodot adds convenience conformances for: ``Bool``, ``Int`` (and all signed/unsigned width varieties such as `UInt32`, `Int16`), ``String``, ``Float`` and ``Double``,
+* Swift types that SwiftGodot adds convenience conformances for: `Bool`, `Int` (and all signed/unsigned width varieties such as `UInt32`, `Int16`), `String`, `Float` and `Double`,
 * Godot's objects: e.g. ``Node``, ``Area2D``
 * Your own subclasses of ``Object`` type.
 * Other types that you can manually conform to ``VariantConvertible``.
@@ -91,8 +91,8 @@ print(boolsUnwrapped(true.toVariant()) // prints 5! We unwrapped our `true` 5 ti
 
 Note that all the functions above return `Bool?` because there is no guaruantee that
 
-1. ``Variant?`` is actually not `nil`
-2. ``Variant`` even if it's not `nil`, contains a ``Bool``
+1. `Variant?` is actually not `nil`
+2. ``Variant`` even if it's not `nil`, contains a `Bool`
 
 `variant.to(Type.self)`, `Type.fromVariant(variant)` return `T?`.
 
@@ -297,7 +297,7 @@ func printSize (myArray: Variant) {
 }
 ```
 
-# Under the hood
+## Under the hood
 
 SwiftGodot surfaces Variants in two ways, one is `Variant` that we have
 discussed above extensively which is a class type, and this is necessary for

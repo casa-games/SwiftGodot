@@ -2,7 +2,7 @@
 .godot/
 .derived-data-log*
 .DS_Store
-/.build
+.build/
 /.build-tools
 /.index-build
 /Packages
@@ -19,7 +19,9 @@ build-docs.log
 \#*
 /libgodot.xcframework/
 Package.resolved
+!/Package.resolved
 /.vscode
 .swiftpm/xcode/xcshareddata/xcschemes
 GeneratedForDebug/
 Tests/SwiftGodotTestProject/test_results.json
+scripts/__pycache__/

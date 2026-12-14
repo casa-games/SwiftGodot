@@ -113,6 +113,7 @@ func generateVirtualProxy (_ p: Printer,
     p ("func _\(cdef.name)_proxy\(method.name) (instance: UnsafeMutableRawPointer?, args: UnsafePointer<UnsafeRawPointer?>?, retPtr: UnsafeMutableRawPointer?)") {
         var argCall = ""
         var argPrep = ""
+        var containers: [(index: Int, type: GodotContainerType)] = []
         var i = 0
         for arg in method.arguments ?? [] {
             if argCall != "" { argCall += ", " }
@@ -149,12 +150,9 @@ func generateVirtualProxy (_ p: Printer,
                         argCall += "getOrInitSwiftObject (nativeHandle: resolved_\(i)!, ownership: .borrowed) as! \(arg.type)"
                     }
                 }
-            } else if arg.type.starts (with: "typedarray::") {
-                // `TypedArray` is a struct whose single stored property is the `VariantArray`
-                // *class*, so loading one out of the ptrcall slot would reinterpret Godot's
-                // native array storage as a Swift object reference.  `VariantArray (content:)`
-                // runs Godot's copy constructor over the borrowed storage instead.
-                argCall += "\(getGodotType (arg)) (from: VariantArray (content: args [\(i)]!.assumingMemoryBound (to: VariantArray.ContentType.self).pointee))"
+            } else if let container = GodotContainerType(arg.type) {
+                containers.append((i, container))
+                argCall += "container_\(i)"
             } else if let storage = builtinClassStorage[arg.type] {
                 argCall += "\(mapTypeName (arg.type)) (content: args [\(i)]!.assumingMemoryBound (to: \(storage).self).pointee)"
             } else if arg.type.starts (with: "enum::") {
@@ -179,7 +177,7 @@ func generateVirtualProxy (_ p: Printer,
 
         /// Emits the guards that resolve the Swift object, followed by the argument preparation.
         /// `bail` is the statement used when a guard fails.
-        func printResolveAndArgs (bail: String) {
+        @MainActor func printResolveAndArgs (bail: String) {
             p ("guard let instance else { \(bail) }")
             if let arguments = method.arguments, arguments.count > 0 {
                 p ("guard let args else { \(bail) }")
@@ -187,6 +185,11 @@ func generateVirtualProxy (_ p: Printer,
             p ("let reference = Unmanaged<WrappedReference>.fromOpaque(instance).takeUnretainedValue()")
             p ("guard let swiftObject = reference.value as? \(cdef.name) else { \(bail) }")
 
+            // The native container is borrowed. Its raw-argument initializer copies
+            // the reference so an override can retain the value beyond this callback.
+            for (index, type) in containers {
+                p ("guard let raw_\(index) = args[\(index)], let container_\(index) = try? \(type.swiftType)._fromRawArgument(raw_\(index)) else { \(bail) }")
+            }
             if argPrep != "" {
                 p (argPrep)
             }
@@ -324,7 +327,7 @@ func generateMethods (_ p: Printer,
     var virtuals: [String:(String, JGodotClassMethod)] = [:]
    
     for method in methods {
-        performExplaniningNonCriticalErrors {
+        emitCheckedMethod {
             if let virtualMethodName = try generateMethod (p, method: method, className: cdef.name, cdef: cdef, usedMethods: usedMethods, generatedMethodKind: .classMethod, asSingleton: asSingleton) {
                 virtuals[method.name] = (virtualMethodName, method)
             }
@@ -514,16 +517,13 @@ var okList = Set<String>()
 var skipList = Set<String>()
 #endif
 
-func generateClasses (values: [JGodotExtensionAPIClass], outputDir: String?) async {
+func generateClasses (values: [JGodotExtensionAPIClass], outputDir: String?) {
     let filteredClasses = values.filter { shouldGenerateClass($0.name) }
     classesSelectedForGeneration = filteredClasses.map { $0.name }
 
-    await withTaskGroup(of: Void.self) { group in
-        for cdef in filteredClasses {
-            group.addTask {
-                await processClass (cdef: cdef, outputDir: outputDir)
-            }
-        }
+    // Registry mutations and emitted source must share the same isolation.
+    for cdef in filteredClasses {
+        processClass(cdef: cdef, outputDir: outputDir)
     }
 }
 
@@ -605,7 +605,7 @@ func generateSignalDocAppendix (_ p: Printer, cdef: JGodotExtensionAPIClass, sig
 
 let objectInherits = "Wrapped, _GodotBridgeable, _GodotNullableBridgeable"
 
-func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) async {
+func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) {
     guard shouldGenerateClass(cdef.name) else {
         return
     }
@@ -615,7 +615,7 @@ func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) async {
     let asSingleton = isSingleton && cdef.name != "EditorInterface"
     
     // Clear the result
-    let p = await PrinterFactory.shared.initPrinter(cdef.name, withPreamble: true)
+    let p = PrinterFactory.shared.initPrinter(cdef.name, withPreamble: true)
     
     // Save it
     defer {
@@ -649,24 +649,17 @@ func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) async {
             // handle. Resolve the current binding on every access, even when the
             // engine has only one instance and the native singleton remains alive.
             p.staticProperty(visibility: "public", isStored: false, name: "shared", type: cdef.name) {
-                // Copy the class name's content into a local first. Taking the
-                // `withUnsafePointer` exclusive access directly on the static
-                // `godotClassName` conflicts with the read of that same static
-                // performed while binding the singleton's Swift object inside
-                // the closure (a Swift exclusivity violation).
-                p ("var content = \(cdef.name).godotClassName.content")
-                p ("return withUnsafePointer(to: &content)", arg: " ptr in") {
+                // Keep the owner alive while Godot borrows its StringName storage.
+                p ("let name = \(cdef.name).godotClassName")
+                p ("return withUnsafePointer(to: &name.content)", arg: " ptr in") {
                     p ("getOrInitSwiftObject(nativeHandle: gi.global_get_singleton(ptr)!, ownership: .borrowed)!")
                 }
             }
         }
 
-        if noStaticCaches {
-            p ("override open class var godotClassName: StringName { \"\(cdef.name)\" }")
-        } else {
-            p ("private static var className = StringName(\"\(cdef.name)\")")
-            p ("override open class var godotClassName: StringName { className }")
-        }
+        // A class name owns an interned reference in the current engine instance.
+        // Its lifetime must end even if this library remains loaded after shutdown.
+        p ("override open class var godotClassName: StringName { \"\(cdef.name)\" }")
 
         if cdef.name == "RefCounted" {
             p("""

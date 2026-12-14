@@ -1,4 +1,4 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4.2
 
 import CompilerPluginSupport
 import PackageDescription
@@ -14,23 +14,18 @@ let withEditorDocumentationTrait = "with_editor_documentation"
 //   XogotSwiftGodotRuntime, XogotExtensionApi and XogotExtensionApiJson (via
 //   -module-alias) so an application can embed this copy next to a user's own
 //   SwiftGodot without symbol clashes.
-// - usePreparedGenerator: CodeGeneratorPlugin does not depend on the Generator
-//   target and runs .build-tools/Generator instead, produced by `make prep`.
-//   Avoids Xcode relinking the generator (and regenerating the API) on every
-//   build of the host project.
 // - SwiftSyntax comes from the upstream swiftlang package. Xcode supplies the
 //   prebuilt macro dependencies when it can use them.
 // - emitStableInterfaces: emit library-evolution module interfaces in release
-//   builds, needed for the binary XCFramework distribution.
+//   builds for interface verification.
 // - suppressGeneratedWarnings: pass -suppress-warnings to the SwiftGodot target,
 //   whose sources are generated.
 // - staticCachesOnMacOS: with the with_multi_process trait, generated code
 //   avoids stored static caches so Godot can be reinitialized; this keeps the
 //   stored caches on macOS only, for hosts that reinitialize on iOS alone.
 let useVendoredModuleNames = false
-let usePreparedGenerator = false
 let emitStableInterfaces = true
-let suppressGeneratedWarnings = true
+let suppressGeneratedWarnings = false
 let staticCachesOnMacOS = false
 
 let swiftGodotPackageName = useVendoredModuleNames ? "XogotSwiftGodot" : "SwiftGodot"
@@ -43,12 +38,12 @@ let extensionApiJsonTargetName = useVendoredModuleNames ? "XogotExtensionApiJson
 let extensionApiProductName = useVendoredModuleNames ? "XogotExtensionApi" : "ExtensionApi"
 
 var dependencies: [Package.Dependency] = [
-    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
-    .package(url: "https://github.com/swiftlang/swift-syntax", from: "603.0.2"),
+    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+    .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
 ]
 
 if Context.environment["GENERATE_DOCS"] == "1" {
-    dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.3.0"))
+    dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.5.0"))
 }
 
 let swiftGodotModuleAliases: [SwiftSetting] = useVendoredModuleNames ? [
@@ -70,9 +65,8 @@ let stableInterfaceSettings: [SwiftSetting] = emitStableInterfaces ? [
         [
             "-enable-library-evolution",
             "-emit-module-interface",
-            "-Xfrontend", "-module-interface-preserve-types-as-written",
         ],
-        .when(platforms: [.macOS, .iOS], configuration: .release)
+        .when(platforms: [.macOS, .iOS, .visionOS], configuration: .release)
     ),
 ] : []
 let generatedTargetStaticCacheSettings: [SwiftSetting] = staticCachesOnMacOS ? [
@@ -155,7 +149,7 @@ var targets: [Target] = [
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // Scans test sources for @SwiftGodotTestSuite classes and generates the
@@ -167,7 +161,7 @@ var targets: [Target] = [
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // This contains GDExtension's JSON API data models
@@ -175,7 +169,7 @@ var targets: [Target] = [
         name: extensionApiTargetName,
         path: "Sources/ExtensionApi",
         exclude: ["ExtensionApiJson.swift", "extension_api.json"],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // This contains a resource bundle with extension_api.json
@@ -185,7 +179,7 @@ var targets: [Target] = [
         exclude: ["ApiJsonModel.swift", "ApiJsonModel+Extra.swift"],
         sources: ["ExtensionApiJson.swift"],
         resources: [.process("extension_api.json")],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // The generator takes Godot's JSON-based API description as input and
@@ -200,7 +194,8 @@ var targets: [Target] = [
         path: "Generator",
         exclude: ["README.md"],
         swiftSettings: [
-            .swiftLanguageMode(.v5)
+            .swiftLanguageMode(.v6),
+            .defaultIsolation(MainActor.self),
             // Uncomment for using legacy array-based marshalling
             //.define("LEGACY_MARSHALING")
         ] + swiftGodotBuildSettings
@@ -211,7 +206,7 @@ var targets: [Target] = [
     .plugin(
         name: "CodeGeneratorPlugin",
         capability: .buildTool(),
-        dependencies: usePreparedGenerator ? [] : ["Generator"]
+        dependencies: ["Generator"]
     ),
 
     // This is a build-time plugin that generates the EntryPoint.swift file,
@@ -234,7 +229,7 @@ var targets: [Target] = [
     // This allows the Swift code to call into the Godot bridge API (GDExtension)
     .target(
         name: "GDExtension",
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // These are macros that can be used by third parties to simplify their
@@ -252,7 +247,7 @@ var targets: [Target] = [
             .product(name: "SwiftBasicFormat", package: "swift-syntax"),
         ],
         swiftSettings: [
-            .swiftLanguageMode(.v5),
+            .swiftLanguageMode(.v6),
             .define("SWIFTGODOT_EDITOR_DOCUMENTATION", .when(traits: [withEditorDocumentationTrait])),
         ] + swiftGodotBuildSettings
     ),
@@ -265,14 +260,14 @@ var targets: [Target] = [
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
         ],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // Test macro definitions and SwiftGodotTestSuiteProtocol
     .target(
         name: "SwiftGodotTestMacros",
         dependencies: [.target(name: swiftGodotTargetName)],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings,
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings,
         plugins: ["SwiftGodotTestMacrosLibrary"]
     ),
     // This contains sample code showing how to use the SwiftGodot API
@@ -280,7 +275,7 @@ var targets: [Target] = [
         name: "SimpleExtension",
         dependencies: [.target(name: swiftGodotTargetName)],
         exclude: ["SimpleExtension.gdextension", "README.md"],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings,
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings,
         plugins: [.plugin(name: "EntryPointGeneratorPlugin")]
     ),
 
@@ -290,7 +285,7 @@ var targets: [Target] = [
         name: "ManualExtension",
         dependencies: [.target(name: swiftGodotTargetName)],
         exclude: ["ManualExtension.gdextension", "README.md"],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // This is the core runtime for SwiftGodot, it only contains the builtins
@@ -304,13 +299,12 @@ var targets: [Target] = [
             .define("SWIFTGODOT_WITH_MULTI_PROCESS", .when(traits: [withMultiProcessTrait])),
             .unsafeFlags(
                 [
-                    "-suppress-warnings",
                     "-Xfrontend", "-conditional-runtime-records",
                     "-Xfrontend", "-internalize-at-link",
                     "-Xfrontend", "-lto=llvm-full",
                 ]
             ),
-            .swiftLanguageMode(.v5),
+            .swiftLanguageMode(.v6),
         ] + swiftGodotBuildSettings + stableInterfaceSettings + generatedTargetStaticCacheSettings,
         plugins: ["CodeGeneratorPlugin", "SwiftGodotMacroLibrary"]
     ),
@@ -322,7 +316,7 @@ var targets: [Target] = [
         dependencies: ["GDExtension", .target(name: swiftGodotRuntimeTargetName)],
         path: "Sources/SwiftGodot",
         swiftSettings: [
-            .swiftLanguageMode(.v5),
+            .swiftLanguageMode(.v6),
             .define("CUSTOM_BUILTIN_IMPLEMENTATIONS"),
             .define("SWIFTGODOT_WITH_MULTI_PROCESS", .when(traits: [withMultiProcessTrait])),
         ] + swiftGodotBuildSettings + swiftGodotWarningSettings + stableInterfaceSettings + generatedTargetStaticCacheSettings,
@@ -338,7 +332,7 @@ var targets: [Target] = [
             .target(name: extensionApiTargetName),
             .target(name: extensionApiJsonTargetName),
         ],
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // Compile-only diagnostics tests. These intentionally build selected
@@ -348,7 +342,7 @@ var targets: [Target] = [
         dependencies: [.target(name: swiftGodotTargetName)],
         swiftSettings: [
             .unsafeFlags(["-warnings-as-errors"]),
-            .swiftLanguageMode(.v5),
+            .swiftLanguageMode(.v6),
         ] + swiftGodotBuildSettings
     ),
 
@@ -357,7 +351,7 @@ var targets: [Target] = [
         name: "SwiftGodotTestRunner",
         dependencies: [],
         path: "Sources/SwiftGodotTestRunner",
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
     ),
 
     // Test extension (loaded by Godot) - includes all test infrastructure and test suites
@@ -365,7 +359,7 @@ var targets: [Target] = [
         name: "SwiftGodotTestExtension",
         dependencies: [.target(name: swiftGodotTargetName), "SwiftGodotTestMacros"],
         path: "Tests/SwiftGodotTestExtension",
-        swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings,
+        swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings,
         plugins: ["TestSuiteGeneratorPlugin"]
     ),
 ]
@@ -385,15 +379,16 @@ var targets: [Target] = [
             resources: [
                 .copy("Resources")
             ],
-            swiftSettings: [.swiftLanguageMode(.v5)] + swiftGodotBuildSettings
+            swiftSettings: [.swiftLanguageMode(.v6)] + swiftGodotBuildSettings
         ))
 #endif
 
 let package = Package(
     name: swiftGodotPackageName,
     platforms: [
-        .macOS(.v14),
-        .iOS (.v17)
+        .macOS("27.2"),
+        .iOS("27.2"),
+        .visionOS("27.2")
     ],
     products: products,
     traits: [

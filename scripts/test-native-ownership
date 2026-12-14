@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Check owned class names and reloads in an isolated macOS Godot host."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from apple_probe import swift_compiler
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "Tests" / "NativeOwnership"
+ACTIONS = ("read", "direct", "adopt", "same", "free", "variant", "wrap")
+DIAGNOSTIC = re.compile(
+    r"Orphan StringName:|unclaimed string names|ObjectDB instances leaked|"
+    r"Leaked instance|ERROR:|WARNING:|AddressSanitizer:|runtime error:|crashed"
+)
+
+
+def build_fixture(directory, modules):
+    project = directory / "single"
+    project.mkdir()
+    for name in ("Probe.gdextension", "project.godot", "main.tscn"):
+        shutil.copy2(FIXTURE / name, project)
+    shutil.copy2(modules / "libSwiftGodotRuntime.dylib", project)
+    subprocess.run([
+        *swift_compiler(),
+        "-I", modules, "-I", ROOT / "Sources/GDExtension/include",
+        "-L", project, "-lSwiftGodotRuntime", "-Xlinker", "-rpath", "-Xlinker", "@loader_path",
+        "-emit-library", "-module-name", "Probe", FIXTURE / "Probe.swift",
+        "-o", project / "libProbe.dylib",
+    ], check=True)
+    # Only the single-run fixture should automatically load the extension.
+    reload = directory / "reload"
+    shutil.copytree(project, reload)
+    shutil.copy2(FIXTURE / "Lifecycle.gd", reload)
+    (reload / "main.tscn").write_text(
+        '[gd_scene load_steps=2 format=3]\n'
+        '[ext_resource type="Script" path="res://Lifecycle.gd" id="1"]\n'
+        '[node name="Check" type="Node"]\nscript = ExtResource("1")\n'
+    )
+    (project / ".godot").mkdir()
+    (project / ".godot/extension_list.cfg").write_text("res://Probe.gdextension\n")
+
+
+def cases(full):
+    yield "none", 0, 0
+    for action in ACTIONS:
+        for count in ((1, 100, 10000, 100000) if full else (100,)):
+            yield action, count, 0
+    for action in ("read", "wrap"):
+        for cycles in ((1, 10, 100) if full else (10,)):
+            yield action, 1, cycles
+
+
+def run(args, directory, action, count, cycles):
+    name = f"{action}-{count}-{cycles}"
+    log = args.output_dir / (name + ".log")
+    home = str(directory / "home")
+    env = dict(os.environ, HOME=home, CFFIXED_USER_HOME=home, ACTION=action,
+               COUNT=str(count), CYCLES=str(cycles))
+    project = directory / ("reload" if cycles else "single")
+    command = [args.godot, "--headless", "--path", project, "--verbose"]
+    command += ["--fixed-fps", "60", "--quit-after", "500"] if cycles else ["--quit"]
+    with log.open("w") as stream:
+        result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, env=env, timeout=90)
+    lines = log.read_text(errors="replace").splitlines()
+    expected = f"PROBE {action} {count} {count}"
+    issues = [line for line in lines if DIAGNOSTIC.search(line)]
+    if result.returncode:
+        issues.append(f"Godot exited with {result.returncode}")
+    if lines.count(expected) != (cycles or 1):
+        issues.append(f"Expected {cycles or 1} successful callbacks for {action}")
+    if cycles and f"LIFECYCLE_OK {cycles}" not in lines:
+        issues.append("Incomplete extension lifecycle")
+    if issues:
+        print(f"{log} — {issues[0]}")
+    return dict(action=action, iterations=count, reloads=cycles, failures=issues)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", default="godot")
+    parser.add_argument("--bin-path", type=Path, required=True,
+                        help="SwiftPM products containing SwiftGodotRuntime.swiftmodule and its dylib")
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--full", action="store_true", help="Scale up to 100,000 operations and 100 reloads")
+    args = parser.parse_args()
+    args.output_dir.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        (directory / "home").mkdir()
+        build_fixture(directory, args.bin_path.resolve(strict=True))
+        rows = [run(args, directory, *case) for case in cases(args.full)]
+    (args.output_dir / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
+    failed = sum(bool(row["failures"]) for row in rows)
+    print(f"{len(rows)} ownership checks, {failed} failed. Logs in {args.output_dir}")
+    return int(failed > 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

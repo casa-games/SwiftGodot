@@ -1,10 +1,5 @@
-This contains the "Generator" command line tool that consumes the
-Godot extension-api.json file and produces the Swift bindings for it.
+# Binding generator
 
-When used with the SwiftGodot package, this is automatically
-invoked with the Godot 4.0 API description and will generate
-the documentation.
+Build the generator from the root Swift package with `swift build --product Generator --force-resolved-versions`. The CodeGeneratorPlugin invokes it for both SwiftGodotRuntime and SwiftGodot. It reads the pinned Godot API from `Sources/ExtensionApi/extension_api.json`.
 
-It can optionally produce inline documentation if you have Godot
-installed locally, but you currently must edit the main.swift
-source file to point it to your Godot documentation checkout.
+Use `scripts/check-engine-api` to compare the API with the matching editor and `scripts/test-generator-coverage` to verify the generated dispatch.

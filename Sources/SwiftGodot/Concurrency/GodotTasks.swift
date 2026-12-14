@@ -6,6 +6,7 @@
 //
 
 @_spi(SwiftGodotRuntimePrivate) import SwiftGodotRuntime
+import Synchronization
 
 /// Named tasks on ``GodotMainActor`` that follow an owner node.
 ///
@@ -38,20 +39,18 @@
 /// }
 /// ```
 public final class GodotTasks: @unchecked Sendable {
-    private struct Entry {
+    private struct Entry: Sendable {
         let token: UInt64
         let task: Task<Void, Never>
     }
 
     private let owner: FramesOwner
-    private let lock = NIOLock()
-    private var tasks: [String: Entry] = [:]
+    private let tasks = Synchronization.Mutex<[String: Entry]>([:])
     private var freeObservation: ObjectFreeObservation?
 
-    nonisolated(unsafe) private static var live: [ObjectIdentifier: Weak] = [:]
-    private static let liveLock = NIOLock()
+    private static let live = Synchronization.Mutex<[ObjectIdentifier: Weak]>([:])
 
-    private struct Weak {
+    private struct Weak: Sendable {
         weak var tasks: GodotTasks?
     }
 
@@ -66,16 +65,16 @@ public final class GodotTasks: @unchecked Sendable {
         freeObservation = ObjectFreeObservers.observe(owner) { [weak self] in
             self?.cancelAll()
         }
-        Self.liveLock.withLockVoid {
-            Self.live[ObjectIdentifier(self)] = Weak(tasks: self)
+        Self.live.withLock {
+            $0[ObjectIdentifier(self)] = Weak(tasks: self)
         }
     }
 
     deinit {
         freeObservation?.cancel()
         let id = ObjectIdentifier(self)
-        Self.liveLock.withLockVoid {
-            _ = Self.live.removeValue(forKey: id)
+        Self.live.withLock {
+            _ = $0.removeValue(forKey: id)
         }
         cancelAll()
     }
@@ -96,7 +95,7 @@ public final class GodotTasks: @unchecked Sendable {
         _ name: String,
         file: StaticString = #fileID,
         line: UInt = #line,
-        _ body: nonisolated(nonsending) @escaping (GodotFrames) async throws -> Void
+        _ body: @GodotMainActor @escaping (GodotFrames) async throws -> Void
     ) {
         GodotMainActor.assumeIsolated({ }, file: file, line: line)
         cancel(name)
@@ -105,28 +104,28 @@ public final class GodotTasks: @unchecked Sendable {
         let owner = owner
         // Stored under the lock it is created in, so `finished` cannot run before the
         // entry exists and leave it behind.
-        lock.lock()
-        defer { lock.unlock() }
-        tasks[name] = Entry(token: token, task: Task { @GodotMainActor [self] in
-            do {
-                // Start on a frame the owner can process, as its _process would
-                if owner.state != .ready {
-                    try await frames.next()
+        tasks.withLock { tasks in
+            tasks[name] = Entry(token: token, task: Task { @GodotMainActor [self] in
+                do {
+                    // Start on a frame the owner can process, as its _process would
+                    if owner.state != .ready {
+                        try await frames.next()
+                    }
+                    try Task.checkCancellation()
+                    try await body(frames)
+                } catch is CancellationError {
+                } catch {
+                    GD.printErr("Task \"\(name)\" failed: \(error)")
                 }
-                try Task.checkCancellation()
-                try await body(frames)
-            } catch is CancellationError {
-            } catch {
-                GD.printErr("Task \"\(name)\" failed: \(error)")
-            }
-            self.finished(name, token: token)
-        })
+                self.finished(name, token: token)
+            })
+        }
     }
 
     /// Whether a task named `name` is running.  This includes a task that was started but has
     /// not had its first run yet, and one that is paused with the owner.
     public func isRunning(_ name: String) -> Bool {
-        lock.withLock { tasks[name] != nil }
+        tasks.withLock { $0[name] != nil }
     }
 
     /// Cancels the task `name`, if one is running.
@@ -140,9 +139,15 @@ public final class GodotTasks: @unchecked Sendable {
     /// tasks.cancel { $0.hasPrefix("Attack") }
     /// ```
     public func cancel(where matches: (String) -> Bool) {
-        let removed = lock.withLock { () -> [Entry] in
-            let names = tasks.keys.filter(matches)
-            return names.compactMap { tasks.removeValue(forKey: $0) }
+        // User predicates can inspect or even replace a task. Run them
+        // outside the lock and cancel only the generations they matched.
+        let snapshot = tasks.withLock { $0 }
+        let names = snapshot.keys.filter(matches)
+        let removed = tasks.withLock { current in
+            names.compactMap { name -> Entry? in
+                guard current[name]?.token == snapshot[name]?.token else { return nil }
+                return current.removeValue(forKey: name)
+            }
         }
         for entry in removed {
             entry.task.cancel()
@@ -156,7 +161,7 @@ public final class GodotTasks: @unchecked Sendable {
     }
 
     private func finished(_ name: String, token: UInt64) {
-        lock.withLockVoid {
+        tasks.withLock { tasks in
             if tasks[name]?.token == token {
                 tasks.removeValue(forKey: name)
             }
@@ -165,7 +170,7 @@ public final class GodotTasks: @unchecked Sendable {
 
     /// Cancels the tasks of every `GodotTasks`, as the engine shuts down.
     static func cancelEverything() {
-        let all = liveLock.withLock { live.values.compactMap(\.tasks) }
+        let all = live.withLock { $0.values.compactMap(\.tasks) }
         for tasks in all {
             tasks.cancelAll()
         }

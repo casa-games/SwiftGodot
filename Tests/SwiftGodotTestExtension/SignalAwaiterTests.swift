@@ -5,7 +5,7 @@ import SwiftGodotTestMacros
 @testable import SwiftGodotRuntime
 
 @SwiftGodotTestSuite
-final class SignalAwaiterTests {
+final class SignalAwaiterTests: Sendable {
     /// Cancellation occurs after begin(), while Godot sets up the connection.
     /// The connection must remain available when the caller resumes to disconnect.
     @GodotMainActor

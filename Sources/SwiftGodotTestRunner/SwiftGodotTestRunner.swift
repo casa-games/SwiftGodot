@@ -1,318 +1,116 @@
-//
-//  main.swift
-//  SwiftGodotTestRunner
-//
-//  CLI tool that builds the test extension, launches Godot, and reports results
-//
-
 import Foundation
-
-#if SWIFTGODOT_VENDORED_MODULE_NAMES
-let swiftGodotProductName = "XogotSwiftGodot"
-let swiftGodotRuntimeProductName = "XogotSwiftGodotRuntime"
-#else
-let swiftGodotProductName = "SwiftGodot"
-let swiftGodotRuntimeProductName = "SwiftGodotRuntime"
-#endif
 
 @main
 struct SwiftGodotTestRunner {
-    /// Locates an executable by name on PATH, returning its full path, or `nil` if not found.
-    /// Uses `where.exe` on Windows and `/usr/bin/which` elsewhere.
-    static func findExecutable(_ name: String) -> String? {
-        let process = Process()
+    static var files: FileManager { .default }
+    static let root = URL(fileURLWithPath: files.currentDirectoryPath, isDirectory: true)
+    static let products = ["SwiftGodotTestExtension", "SwiftGodot", "SwiftGodotRuntime"]
+
+    static func executable(_ name: String) throws -> URL {
         #if os(Windows)
-        let systemRoot = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows"
-        process.executableURL = URL(fileURLWithPath: "\(systemRoot)\\System32\\where.exe")
+        let separator: Character = ";"
+        let binary = name + ".exe"
         #else
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        let separator: Character = ":"
+        let binary = name
         #endif
-        process.arguments = [name]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return nil
+        if name.contains("/") { return URL(fileURLWithPath: name).absoluteURL }
+        for folder in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: separator) {
+            let url = URL(fileURLWithPath: String(folder), isDirectory: true).appending(path: binary)
+            if files.isExecutableFile(atPath: url.path) { return url.absoluteURL }
         }
-        guard process.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else { return nil }
-        // `where` can report multiple matches (one per line); take the first non-empty one.
-        return output
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
+        throw RunnerFailure("Missing \(name) on PATH")
     }
 
-    /// Runs Godot, waits for it to exit on its own, and returns its exit code.
-    ///
-    /// The test extension now tears itself down cleanly (the GDScript
-    /// orchestrator frees the test runner node and quits the tree), so Godot
-    /// exits normally and we just wait for it -- no completion-file polling or
-    /// forced termination is needed.
-    static func runGodot(
-        _ godotPath: String,
-        arguments: [String],
-        cwd: String
-    ) -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: godotPath)
-        process.arguments = arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        process.standardOutput = FileHandle.standardOutput
-        process.standardError = FileHandle.standardError
-        do {
-            try process.run()
-        } catch {
-            print("      Godot launch failed: \(error)")
-            exit(1)
+    static func buildProducts() throws -> URL {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--bin-path" {
+            return URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         }
-        process.waitUntilExit()
-        return process.terminationStatus
-    }
-
-    static func main() async {
-        // Temporary CI workaround for Godot crashes during shutdown.
-        // Without this option, a nonzero Godot exit code still fails the run.
-        let ignoreGodotExitCode = CommandLine.arguments.contains("--ignore-godot-exit-code")
-        let projectPath = "Tests/SwiftGodotTestProject"
-        let resultsPath = "Tests/SwiftGodotTestProject/test_results.json"
-        let extensionTarget = "SwiftGodotTestExtension"
-        let buildConfiguration = "debug"
-
-        print("SwiftGodot Test Runner")
-        print(String(repeating: "=", count: 60))
-
-        let cwd = FileManager.default.currentDirectoryPath
-        let absoluteProjectPath = projectPath.hasPrefix("/") ? projectPath : "\(cwd)/\(projectPath)"
-        let absoluteResultsPath = resultsPath.hasPrefix("/") ? resultsPath : "\(cwd)/\(resultsPath)"
-        print("\nPaths:")
-        print("  Working directory: \(cwd)")
-        print("  Project path:      \(absoluteProjectPath)")
-        print("  Results path:      \(absoluteResultsPath)")
-        print("  Extension target:  \(extensionTarget)")
-        print("  Build config:      \(buildConfiguration)")
-
-        // Find swift executable from PATH
-        guard let swiftPath = findExecutable("swift") else {
-            print("      Swift not found in PATH")
-            exit(1)
+        guard CommandLine.arguments.count == 1 else {
+            throw RunnerFailure("Usage: SwiftGodotTestRunner [--bin-path DIRECTORY]")
         }
-
-        // 1. Build the test extension and dependencies
-        print("\n[1/5] Building test extension...")
-        let products = [extensionTarget, swiftGodotProductName, swiftGodotRuntimeProductName]
+        let swift = try executable("swift")
         for product in products {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: swiftPath)
-            process.arguments = ["build", "--product", product, "-c", buildConfiguration]
-            process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-            process.standardOutput = FileHandle.standardOutput
-            process.standardError = FileHandle.standardError
-            do {
-                try process.run()
-                process.waitUntilExit()
-                if process.terminationStatus != 0 {
-                    print("      Build failed for \(product)")
-                    exit(1)
-                }
-            } catch {
-                print("      Build failed: \(error)")
-                exit(1)
+            process.executableURL = swift
+            process.arguments = ["build", "--force-resolved-versions", "--product", product]
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+                throw RunnerFailure("Failed to build \(product)")
             }
         }
-        print("      Build successful")
+        // SwiftPM owns this link. Never guess a triple or select stale products by timestamp.
+        return root.appending(path: ".build/debug")
+    }
 
-        // 2. Copy built libraries to Godot project
-        print("\n[2/5] Copying libraries to test project...")
-        let fm = FileManager.default
-        let destDir = "\(projectPath)/bin"
-        do {
-            try fm.createDirectory(atPath: destDir, withIntermediateDirectories: true)
-        } catch {
-            print("      Failed to create bin directory: \(error)")
-            exit(1)
+    static func stage(_ project: URL, productsAt bin: URL) throws {
+        let fixture = root.appending(path: "Tests/SwiftGodotTestProject")
+        let libraries = project.appending(path: "bin")
+        let cache = project.appending(path: ".godot")
+        try files.createDirectory(at: libraries, withIntermediateDirectories: true)
+        try files.createDirectory(at: cache, withIntermediateDirectories: true)
+        // Never copy a developer's editor cache, old results or old libraries.
+        for file in ["project.godot", "main.tscn", "test_orchestrator.gd", "test_orchestrator.gd.uid",
+                     "SwiftTests.gdextension", "SwiftTests.gdextension.uid"] {
+            try files.copyItem(at: fixture.appending(path: file), to: project.appending(path: file))
         }
-
-        #if os(macOS)
-        let libPrefix = "lib"
-        let libExt = "dylib"
-        #if arch(arm64)
-        let platformDir = "arm64-apple-macosx"
-        #else
-        let platformDir = "x86_64-apple-macosx"
-        #endif
-        #elseif os(Linux)
-        let libPrefix = "lib"
-        let libExt = "so"
-        #if arch(arm64)
-        let platformDir = "aarch64-unknown-linux-gnu"
-        #else
-        let platformDir = "x86_64-unknown-linux-gnu"
-        #endif
-        #elseif os(Windows)
-        let libPrefix = ""
-        let libExt = "dll"
-        let platformDir = "x86_64-unknown-windows-msvc"
-        #else
-        let libPrefix = "lib"
-        let libExt = "dylib"
-        let platformDir = ""
-        #endif
-
-        let libraryNames = [extensionTarget, swiftGodotProductName, swiftGodotRuntimeProductName]
-        let platformBuildDir = ".build/\(platformDir)/\(buildConfiguration)"
-        let simpleBuildDir = ".build/\(buildConfiguration)"
-
-        for name in libraryNames {
-            let libName = "\(libPrefix)\(name).\(libExt)"
-            let platformSource = "\(platformBuildDir)/\(libName)"
-            let simpleSource = "\(simpleBuildDir)/\(libName)"
-
-            // Both locations can exist at once: `.build/<triple>/<config>` is where the
-            // classic build system wrote, `.build/<config>` is a symlink maintained by
-            // the current one. Preferring the first unconditionally means a leftover
-            // directory silently wins forever, and the tests then run against a stale
-            // library — passing or failing for reasons that have nothing to do with the
-            // working tree. Take whichever was built most recently.
-            let candidates = [platformSource, simpleSource].filter { fm.fileExists(atPath: $0) }
-
-            guard let source = candidates.max(by: { lhs, rhs in
-                modificationDate(of: lhs, fm) < modificationDate(of: rhs, fm)
-            }) else {
-                print("      Library not found: \(platformSource) or \(simpleSource)")
-                exit(1)
-            }
-
-            let dest = "\(destDir)/\(libName)"
-            do {
-                if fm.fileExists(atPath: dest) {
-                    try fm.removeItem(atPath: dest)
-                }
-                try fm.copyItem(atPath: source, toPath: dest)
-                print("      Copied \(libName)")
-            } catch {
-                print("      Copy failed: \(error)")
-                exit(1)
-            }
+        for product in products {
+            #if os(Windows)
+            let name = "\(product).dll"
+            #elseif os(Linux)
+            let name = "lib\(product).so"
+            #else
+            let name = "lib\(product).dylib"
+            #endif
+            try files.copyItem(at: bin.appending(path: name), to: libraries.appending(path: name))
         }
-        print("      Copy successful")
-
         #if os(Windows)
-        // Godot's `open_dynamic_library` on Windows uses LoadLibraryExW with the
-        // LOAD_LIBRARY_SEARCH_* flags, which ignore the PATH environment variable.
-        // So the Swift runtime DLLs the extension links against must sit next to it
-        // in `bin/`, even though they are on PATH for normal execution. Without this
-        // the extension fails to load with "Error 126: The specified module could
-        // not be found." We locate each DLL on PATH (via `where`) and copy it in.
-        let runtimeDLLs = [
-            "swiftCore.dll", "swiftCRT.dll", "swiftWinSDK.dll",
-            "swift_Concurrency.dll", "swift_StringProcessing.dll", "swift_RegexParser.dll",
-            "swiftRegexBuilder.dll", "swiftSwiftOnoneSupport.dll", "swiftDispatch.dll",
-            "swiftDistributed.dll", "swiftObservation.dll", "swiftRemoteMirror.dll",
-            "swiftSynchronization.dll",
-            "Foundation.dll", "FoundationNetworking.dll", "FoundationXML.dll",
-            "FoundationEssentials.dll", "FoundationInternationalization.dll",
-            "_FoundationICU.dll",
-            "BlocksRuntime.dll", "dispatch.dll",
-        ]
-        var copiedRuntime = 0
-        for dll in runtimeDLLs {
-            guard let source = findExecutable(dll) else { continue }
-            let dest = "\(destDir)/\(dll)"
-            do {
-                if fm.fileExists(atPath: dest) {
-                    try fm.removeItem(atPath: dest)
-                }
-                try fm.copyItem(atPath: source, toPath: dest)
-                copiedRuntime += 1
-            } catch {
-                print("      Warning: failed to copy runtime \(dll): \(error)")
-            }
+        // LoadLibraryExW searches the extension directory for Swift runtime DLLs.
+        let runtime = try executable("swift").deletingLastPathComponent()
+        for url in try files.contentsOfDirectory(at: runtime, includingPropertiesForKeys: nil)
+            where url.pathExtension.lowercased() == "dll" {
+            try files.copyItem(at: url, to: libraries.appending(path: url.lastPathComponent))
         }
-        print("      Copied \(copiedRuntime) Swift runtime DLLs")
         #endif
+        // Godot 4.8 can crash on cold discovery of this extension. Register
+        // just this fixture's extension before doing a real editor import.
+        try "res://SwiftTests.gdextension\n".write(to: cache.appending(path: "extension_list.cfg"),
+                                                   atomically: true, encoding: .utf8)
+    }
 
-        // Find godot
-        guard let godotPath = findExecutable("godot") else {
-            print("      Godot not found in PATH")
-            exit(1)
+    static func verify() throws {
+        let bin = try buildProducts()
+        let env = ProcessInfo.processInfo.environment
+        let engine = try executable(env["GODOT_BIN"] ?? "godot")
+        let scratch = files.temporaryDirectory.appending(path: "SwiftGodotTests-\(UUID())")
+        let project = scratch.appending(path: "project")
+        let home = scratch.appending(path: "home")
+        try files.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: scratch) }
+        try stage(project, productsAt: bin)
+        let results = project.appending(path: "test_results.json")
+        _ = try EnginePhase.setup.run(executable: engine, project: project, home: home)
+        guard !files.fileExists(atPath: results.path) else {
+            throw RunnerFailure("Stale results before test execution")
         }
+        let budget = root.appending(path: "Tests/engine-diagnostics.json")
+        let allowed = try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: budget))
+        let log = try EnginePhase.test.run(executable: engine, project: project, home: home, allowed: allowed)
+        guard files.fileExists(atPath: results.path) else { throw RunnerFailure("Missing test results") }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let result = try decoder.decode(TestResults.self, from: Data(contentsOf: results))
+        try result.validate(log: log)
+        print("Verified \(result.summary.total) tests in \(result.suites.count) suites and clean Godot shutdown.")
+    }
 
-        // 3. Import project (needed to register the extension's nodes, e.g.
-        //    TestRunnerNode, before the main scene loads).
-        print("\n[3/5] Importing Godot project...")
-        _ = runGodot(
-            godotPath,
-            arguments: ["--headless", "--import", "--path", absoluteProjectPath],
-            cwd: absoluteProjectPath
-        )
-        print("      Import successful")
-
-        // 4. Launch Godot to run the tests. The orchestrator writes the results
-        //    JSON and quits the tree cleanly when the run completes, so we just
-        //    wait for Godot to exit.
-        print("\n[4/5] Running tests in Godot...")
-        try? fm.removeItem(atPath: absoluteResultsPath) // clear stale results
-        let godotExitCode = runGodot(
-            godotPath,
-            arguments: ["--headless", "--verbose", "--path", absoluteProjectPath],
-            cwd: absoluteProjectPath
-        )
-        print("      Godot finished with code: \(godotExitCode)")
-
-        // 5. Read and report results
-        print("\n[5/5] Reading results...")
+    static func main() {
         do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: absoluteResultsPath))
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let results = try decoder.decode(TestResults.self, from: data)
-
-            print("\n" + String(repeating: "=", count: 60))
-            print("Test Results")
-            print(String(repeating: "=", count: 60))
-
-            for suite in results.suites {
-                print("\n\(suite.name):")
-                for test in suite.tests {
-                    let icon = test.status == .passed ? "+" : (test.status == .failed ? "x" : "-")
-                    let duration = test.duration >= 1.0 ? String(format: "%.2fs", test.duration) : String(format: "%.2fms", test.duration * 1000)
-                    print("  [\(icon)] \(test.name) (\(duration))")
-                    if let failure = test.failure {
-                        print("      \(failure.message)")
-                        print("      at \(failure.file):\(failure.line)")
-                    }
-                }
-            }
-
-            let totalDuration = results.duration >= 1.0 ? String(format: "%.2fs", results.duration) : String(format: "%.2fms", results.duration * 1000)
-            print("\n" + String(repeating: "-", count: 60))
-            print("Summary: \(results.summary.passed) passed, \(results.summary.failed) failed, \(results.summary.skipped) skipped")
-            print("Total time: \(totalDuration)")
-            print(String(repeating: "=", count: 60))
-
-            // Only ignore the exit code after we have decoded the test results.
-            if ignoreGodotExitCode && godotExitCode != 0 {
-                print("      Warning: ignoring Godot exit code \(godotExitCode) because --ignore-godot-exit-code is set. Using test results.")
-            }
-            let testExitCode: Int32 = results.summary.failed > 0 ? 1 : 0
-            exit(godotExitCode != 0 && !ignoreGodotExitCode ? godotExitCode : testExitCode)
+            try verify()
         } catch {
-            print("      Failed to read results: \(error)")
-            print("      Godot exit code was: \(godotExitCode)")
-            exit(godotExitCode != 0 ? godotExitCode : 1)
+            FileHandle.standardError.write(Data("SwiftGodotTestRunner failed: \(error)\n".utf8))
+            exit(1)
         }
     }
-}
-
-/// Last-modified time of a file, or the distant past when it cannot be read.
-///
-/// Used to pick the freshest of several candidate build outputs.
-private func modificationDate(of path: String, _ fm: FileManager) -> Date {
-    let attributes = try? fm.attributesOfItem(atPath: path)
-    return attributes?[.modificationDate] as? Date ?? .distantPast
 }

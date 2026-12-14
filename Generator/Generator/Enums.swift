@@ -66,7 +66,7 @@ func generateEnums (_ p: Printer, cdef: JClassInfo?, values: [JGodotGlobalEnumEl
         if isBitField || enumDef.name == "ConnectFlags" {
             let optionTypeName = getGodotType (SimpleType (type: enumDef.name))
             var optionNames: [String] = []
-            p ("public struct \(optionTypeName): OptionSet, CustomDebugStringConvertible") {
+            p ("public struct \(optionTypeName): OptionSet, CustomDebugStringConvertible, Sendable") {
                 p ("public let rawValue: Int")
                 p ("public init (rawValue: Int)") {
                     p ("self.rawValue = rawValue")
@@ -104,10 +104,10 @@ func generateEnums (_ p: Printer, cdef: JClassInfo?, values: [JGodotGlobalEnumEl
         }
         let extraConformances = enumDefName == "Error" ? ", Error" : ""
         
-        p ("public enum \(getGodotType (SimpleType (type: enumDefName))): Int64, CaseIterable\(extraConformances)") {
+        p ("public enum \(getGodotType (SimpleType (type: enumDefName))): Int64, CaseIterable, _GodotBridgeableEnum\(extraConformances)") {
             var used = Set<Int> ()
             
-            func getName (_ enumVal: JGodotValueElement) -> String? {
+            @MainActor func getName (_ enumVal: JGodotValueElement) -> String? {
                 let enumValName = enumVal.name
                 if enumDefName == "InlineAlignment" {
                     if enumValName == "INLINE_ALIGNMENT_TOP_TO" || enumValName == "INLINE_ALIGNMENT_TO_TOP" ||
@@ -144,6 +144,9 @@ func generateEnums (_ p: Printer, cdef: JClassInfo?, values: [JGodotGlobalEnumEl
                 /// Provides the description of the error.
                 p ("public var localizedDescription: String { GD.errorString(error: self.rawValue) }")
             }
+
+            let godotEnumName = cdef.map { "\($0.name).\(enumDef.name)" } ?? enumDef.name
+            p ("public static var _godotEnumName: String { \"\(godotEnumName)\" }")
         }
         if enumDef.name.starts (with: "Variant") {
             p.indent -= 1

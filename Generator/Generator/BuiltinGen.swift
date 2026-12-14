@@ -13,12 +13,7 @@ import ExtensionApi
 func getInitializer (_ bc: JGodotBuiltinClass, _ val: String) -> String? {
     if let pstart = val.firstIndex(of: "("), let pend = val.lastIndex(of: ")"){
         let va = val [val.index(pstart, offsetBy: 1)..<pend]
-        let splitArgs: [Substring.SubSequence]
-        if #available(iOS 16.0, *) {
-            splitArgs = va.split(separator: ", ")
-        } else {
-            fatalError ("This requires a modern MacOS to build")
-        }
+        let splitArgs = va.split(separator: ", ")
         // Find a constructor with that number of arguments
         for constructor in bc.constructors {
             
@@ -712,7 +707,7 @@ enum BKind {
 var builtinGodotTypeNames: [String:BKind] = ["Variant": .isClass]
 var builtinClassStorage: [String:String] = [:]
 
-func generateBuiltinClasses (values: [JGodotBuiltinClass], outputDir: String?) async {
+func generateBuiltinClasses (values: [JGodotBuiltinClass], outputDir: String?) {
     // Always register builtin enum metadata so other stages can resolve enum defaults
     for bc in values {
         if let enums = bc.enums {
@@ -954,7 +949,7 @@ func generateBuiltinClasses (values: [JGodotBuiltinClass], outputDir: String?) a
                 }
             }
            
-            func memberDoc (_ name: String) {
+            @MainActor func memberDoc (_ name: String) {
                 guard let members = bc.members else { return }
                 for m in members {
                     if m.name == name {
@@ -1323,7 +1318,7 @@ func generateBuiltinClasses (values: [JGodotBuiltinClass], outputDir: String?) a
             break
         default:
             // printer for class itself
-            let p: Printer = await PrinterFactory.shared.initPrinter(bc.name, withPreamble: true)
+            let p: Printer = PrinterFactory.shared.initPrinter(bc.name, withPreamble: true)
                         
             mapStringToSwift = bc.name != "String"
             generateBuiltinClass(p: p, bc)

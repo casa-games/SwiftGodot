@@ -32,13 +32,13 @@ visible and editable in the editor. This way, artists and game designers can
 modify values that later influence how the program runs. For this, a special export syntax is provided.
 
 `@Export` can be applied to non-static, non-class variables with following types:
-1. ``VariantConvertible`` types and their ``Optional``s such as: 
-1.1. Swift primitive types (``Bool``, ``String``, ``Int``, ``Double``, ``Float``, any width signed and unsigned version ``BinaryInteger`` (such as ``UInt32``, ``Int64``).
+1. ``VariantConvertible`` types and their `Optional`s such as:
+1.1. Swift primitive types (`Bool`, `String`, `Int`, `Double`, `Float`, any width signed and unsigned version `BinaryInteger` (such as `UInt32`, `Int64`).
 1.2. All builtin Godot types present in ``SwiftGodot``, such as ``VariantArray``, ``Vector3``, ``Callable``, ``Signal``
 1.3. All ``Object``-derived types including your own types.
 1.4. Your custom ``VariantConvertible`` types.
 2. Any Swift closures taking `VariantConvertible` arguments and returning `Void` or `VariantConvertible` value without `async` specifier.
-3. Any ``CaseIterable`` enum having integer `RawValue`
+3. Any `CaseIterable` enum having integer `RawValue`
 
 The `@Export` macro only works in your `@Godot` class declaration, and will not work on Swift class extensions.
 
@@ -132,7 +132,7 @@ Groups cannot be nested, use #exportSubgroup to create subgroups within a group.
 
 ### Customizing the Exported Value
 
-You can pass a ``PropertyHint`` parameter to the Export attribute, along with additional 
+You can pass a ``PropertyHint`` parameter to the Export attribute, along with additional
 data to control how the property is surfaced in the editor.
 
 For example, to surface the property as a file and trigger the file selector in the 
@@ -206,7 +206,7 @@ Allow floats from -10 to 20 and snap the value to multiples of 0.2.
 var number = 0
 ```
 
-If you add the hints `or_greater` and/or `or_less` you can go above or below the limits when 
+If you add the hints `or_greater` and/or `or_less` you can go above or below the limits when
 adjusting the value by typing it instead of using the slider.
 
 ```swift
@@ -287,7 +287,7 @@ Therefore, if you specify a type derived from Resource such as:
 var resource: AnimationNode
 ```
 
-The drop-down menu will be limited to ``AnimationNode`` and all its inherited classes. 
+The drop-down menu will be limited to ``AnimationNode`` and all its inherited classes.
 Custom resource classes can also be used, see Swift global classes.
 
 It must be noted that even if the script is not being run while in the editor, the exported 
@@ -316,7 +316,7 @@ That's due to Godot absence of guarantee that that `Array[Object]` doesn't conta
 
 ### Enumeration Values
 
-To surface enumeration values, you need to use a ``CaseIterable`` enum with `RawValue` conforming to ``BinaryInteger``
+To surface enumeration values, you need to use a `CaseIterable` enum with `RawValue` conforming to `BinaryInteger`
 
 ```
 enum MyEnum: Int, CaseIterable {

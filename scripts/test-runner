@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Exercise the compiled runner with isolated, deliberately bad editor and game processes."""
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+def fake_godot():
+    mode = os.environ["PROBE_CASE"]
+    phase = "setup" if "--import" in sys.argv else "test"
+    trace = Path(os.environ["PROBE_TRACE"])
+    with trace.open("a") as stream:
+        print(phase, file=stream)
+    assert Path(".godot/extension_list.cfg").read_text() == "res://SwiftTests.gdextension\n"
+    assert Path.home() != Path(os.environ["ORIGINAL_HOME"])
+    path = Path("test_results.json")
+    if phase == "setup":
+        assert not path.exists()
+        if mode == "exit":
+            sys.exit(43)
+        if mode == "signal":
+            os.kill(os.getpid(), signal.SIGTERM)
+        if mode == "script":
+            print("SCRIPT ERROR: missing TestRunnerNode", file=sys.stderr)
+        if mode == "crash":
+            print("handle_crash: Program crashed with signal 11")
+        if mode == "stale":
+            path.write_text("{}")
+        return
+
+    if mode == "missing":
+        return
+    if mode == "malformed":
+        path.write_text("{")
+        return
+    if mode == "test-signal":
+        os.kill(os.getpid(), signal.SIGTERM)
+    if mode == "timeout":
+        print("GodotMainActor: shutdown timed out with 1 pending signal waits")
+    if mode == "leak":
+        print("StringName: 1 unclaimed string names at exit.")
+    if mode == "diagnostic":
+        print("ERROR: unexpected additional failure", file=sys.stderr)
+    if mode == "excess":
+        print("ERROR: marshaling probe 0\nERROR: marshaling probe 0")
+    if mode == "valid":
+        print("ERROR: marshaling probe 0")
+
+    test = dict(name="test", status=mode if mode in {"failed", "skipped"} else "passed", duration=0)
+    tests = [] if mode == "empty" else [test, test] if mode == "duplicate" else [test]
+    count = len(tests)
+    summary = dict(total=count, passed=count, failed=0, skipped=0)
+    if mode == "mismatch":
+        summary["total"] = 2
+    if mode != "incomplete":
+        print(f"Tests completed: {count} passed, 0 failed, 0 skipped")
+    if mode == "repeated":
+        print(f"Tests completed: {count} passed, 0 failed, 0 skipped")
+    path.write_text(json.dumps(dict(version="1.0", timestamp="2026-12-13T12:00:00Z", duration=0,
+                                    summary=summary, suites=[dict(name="Suite", tests=tests)])))
+    if mode == "shutdown":
+        sys.exit(2)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=Path, default=Path(".build/debug/SwiftGodotTestRunner"))
+    args = parser.parse_args()
+    runner = args.runner.resolve(strict=True)
+    setup = {"exit": "exit 43", "signal": "signal", "script": "setup diagnostic", "crash": "setup diagnostic",
+             "stale": "Stale results"}
+    tests = {"missing": "Missing test results", "timeout": "test diagnostic", "leak": "test diagnostic",
+             "shutdown": "exit 2", "diagnostic": "test diagnostic", "excess": "test diagnostic",
+             "empty": "Empty", "failed": "inconsistent", "mismatch": "inconsistent", "duplicate": "Duplicate",
+             "malformed": "dataCorrupted", "test-signal": "signal", "skipped": "inconsistent",
+             "incomplete": "completion marker", "repeated": "completion marker", "valid": "Verified 1 tests"}
+    with tempfile.TemporaryDirectory() as scratch:
+        project = Path(scratch)
+        for library in ("SwiftGodotTestExtension", "SwiftGodot", "SwiftGodotRuntime"):
+            (project / f"lib{library}.dylib").touch()
+        trace = project / "trace"
+        for case, message in (setup | tests).items():
+            trace.write_text("")
+            result = subprocess.run([runner, "--bin-path", project], cwd=Path(__file__).resolve().parents[1],
+                                    env=dict(os.environ, PROBE_CASE=case, PROBE_TRACE=str(trace),
+                                             ORIGINAL_HOME=str(Path.home()), GODOT_BIN=str(Path(__file__).resolve())),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+            expected = ["setup"] if case in setup else ["setup", "test"]
+            if (result.returncode != (0 if case == "valid" else 1) or message not in result.stdout
+                    or trace.read_text().splitlines() != expected):
+                sys.exit(f"Failed {case} control with exit {result.returncode}\n{result.stdout}")
+    print(f"{len(setup)} setup and {len(tests)} execution controls passed.")
+
+
+if __name__ == "__main__":
+    if "--headless" in sys.argv:
+        fake_godot()
+    else:
+        main()

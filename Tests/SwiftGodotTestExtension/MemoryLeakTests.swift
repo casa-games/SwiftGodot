@@ -376,7 +376,9 @@ class GodotEncoder: Encoder {
 }
 
 @SwiftGodotTestSuite
-final class MemoryLeakTests {
+final class MemoryLeakTests: Sendable {
+    static var registeredTypes: [Object.Type] { [TestPropList.self] }
+
     /// Check that `body` doesn't leak. Or ensure that something is leaking, if `useUnoReverseCard` is true
     @discardableResult
     func checkLeaks(useUnoReverseCard: Bool = false, _ body: () -> Void) -> Double {
@@ -602,7 +604,7 @@ final class MemoryLeakTests {
             await oneIteration()
         }
 
-        try await checkLeaksAsync {
+        await checkLeaksAsync {
             for _ in 0 ..< 50 {
                 await oneIteration()
             }
@@ -916,13 +918,19 @@ final class MemoryLeakTests {
     }
     
     public func test_propertylist_leaks() {
-        let node  = TestPropList()
+        let node = TestPropList()
+        defer { node.queueFree() }
+
+        // The engine falls back to a plain Node for unregistered subclasses.
+        // Require the custom callback before measuring its native allocations.
+        assertTrue(node.propertyCanRevert(property: "Special"))
         checkLeaks {
-             _ = node.getPropertyList()
+            _ = node.getPropertyList()
             _ = node.propertyCanRevert(property: "Special")
             _ = node.propertyGetRevert(property: "Special")
             _ = node.get(property: "Special")
-             node.set(property: "Special", value: Variant(100))
+            node.set(property: "Special", value: Variant(100))
         }
-	}
+        assertEqual(Int.fromVariant(node.get(property: "Special")), 100)
+    }
 }

@@ -33,31 +33,27 @@ public struct BindNode<Value: Node> {
           storage storageKeyPath: ReferenceWritableKeyPath<T, Self>
     ) -> Value {
         get {
-            if #available(macOS 13.3, iOS 16.4, tvOS 16.4, *) {
-                if let node = instance[keyPath: storageKeyPath].cachedNode {
-                    return node as! Value
-                }
+            if let node = instance[keyPath: storageKeyPath].cachedNode {
+                return node as! Value
+            }
 
-                if !instance[keyPath: storageKeyPath].path.isEmpty {
-                    let nodePath = NodePath(from: instance[keyPath: storageKeyPath].path)
-                    instance[keyPath: storageKeyPath].cachedNode = instance.getNode(path: nodePath)
-                    return instance[keyPath: storageKeyPath].cachedNode as! Value
-                }
-
-                let name: String
-                let fullName = wrappedKeyPath.debugDescription
-                if let namePos = fullName.lastIndex(of: ".") {
-                    name = String (fullName [fullName.index(namePos, offsetBy: 1)...])
-                } else {
-                    name = fullName
-                }
-                let nodePath = NodePath(from: name)
-                
+            if !instance[keyPath: storageKeyPath].path.isEmpty {
+                let nodePath = NodePath(from: instance[keyPath: storageKeyPath].path)
                 instance[keyPath: storageKeyPath].cachedNode = instance.getNode(path: nodePath)
                 return instance[keyPath: storageKeyPath].cachedNode as! Value
-            } else {
-                fatalError ("BindNode is not supported with current swift, or older Mac")
             }
+
+            let name: String
+            let fullName = wrappedKeyPath.debugDescription
+            if let namePos = fullName.lastIndex(of: ".") {
+                name = String (fullName [fullName.index(namePos, offsetBy: 1)...])
+            } else {
+                name = fullName
+            }
+            let nodePath = NodePath(from: name)
+
+            instance[keyPath: storageKeyPath].cachedNode = instance.getNode(path: nodePath)
+            return instance[keyPath: storageKeyPath].cachedNode as! Value
         }
         set {
             fatalError()

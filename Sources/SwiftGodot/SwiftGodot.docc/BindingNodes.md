@@ -5,7 +5,7 @@ GDScript, that is usually achieved by using the dollar sign and the name of the
 object you want to reference.
 
 With SwiftGodot, you can achieve the same behavior by using the
-``@Node`` macro to define a property.
+`@Node` macro to define a property.
 
 The macro takes a single parameter, which is the path to the node in your
 scene that you want to reference:

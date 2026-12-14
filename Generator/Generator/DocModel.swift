@@ -8,15 +8,10 @@
 import Foundation
 import ExtensionApi
 
-@available(macOS 13.0, iOS 16.0, *)
 let rxConstantParam: Regex<(Substring,Substring,Substring)> = try! Regex ("\\[(constant|param) ([\\w\\._@]+)\\]")
-@available(macOS 13.0, iOS 16.0, *)
 let rxEnumMethodMember: Regex<(Substring,Substring,Substring)> = try! Regex ("\\[(enum|method|member) ([\\w\\.@_/]+)\\]")
-@available(macOS 13.0, iOS 16.0, *)
 let rxTypeName: Regex<(Substring, Substring)> = try! Regex ("\\[([A-Z]\\w+)\\]")
-@available(macOS 13.0, iOS 16.0, *)
 let rxEmptyLeading: Regex<Substring> = try! Regex ("\\s+")
-@available(macOS 13.0, iOS 16.0, *)
 let rxUrl: Regex<(Substring,Substring)> = try! Regex ("\\[url=(.*?)\\]")
 
 // If the string contains a ".", it will return a pair
@@ -217,81 +212,79 @@ func doc (_ p: Printer, _ cdef: JClassInfo?, _ text: String?) {
         if inCodeBlock { continue }
         
         var mod = x
-        if #available(macOS 13.0, iOS 16.0, *) {
-            // Replaces [params X] with `X`
-            mod = mod.replacing(rxConstantParam, with: { x in
-                switch x.output.1 {
-                case "param":
-                    let pname = godotArgumentToSwift (String(x.output.2))
-                    if pname.starts(with: "`") {
-                        // Do not escape parameters that are already escaped, Swift wont know
-                        return pname
-                    }
-                    return "`\(pname)`"
-                case "constant":
-                    return lookupConstant (x.output.2)
-                default:
-                    print ("Doc: Error, unexpected \(x.output.1) tag")
-                    return "[\(x.output.1) \(x.output.2)]"
+        // Replaces [params X] with `X`
+        mod = mod.replacing(rxConstantParam, with: { x in
+            switch x.output.1 {
+            case "param":
+                let pname = godotArgumentToSwift (String(x.output.2))
+                if pname.starts(with: "`") {
+                    // Do not escape parameters that are already escaped, Swift wont know
+                    return pname
                 }
-            })
-            mod = mod.replacing(rxEnumMethodMember, with: { x in
-                switch x.output.1 {
-                case "method":
-                    if x.output.2 == "Object._notification" {
-                        return "``Wrapper._notification(code:reverse)``"
-                    }
-                    return "``\(convertMethod (x.output.2))``"
-                case "member":
-                    // Same as method for now?
-                    return "``\(convertMember(x.output.2))``"
-                case "enum":
-                    if let cdef {
-                        if let enums = cdef.enums {
-                            // If it is a local enum
-                            if enums.contains(where: { $0.name == x.output.2 }) {
-                                return "``\(cdef.name)/\(x.output.2)``"
-                            }
+                return "`\(pname)`"
+            case "constant":
+                return lookupConstant (x.output.2)
+            default:
+                print ("Doc: Error, unexpected \(x.output.1) tag")
+                return "[\(x.output.1) \(x.output.2)]"
+            }
+        })
+        mod = mod.replacing(rxEnumMethodMember, with: { x in
+            switch x.output.1 {
+            case "method":
+                if x.output.2 == "Object._notification" {
+                    return "``Wrapper._notification(code:reverse)``"
+                }
+                return "``\(convertMethod (x.output.2))``"
+            case "member":
+                // Same as method for now?
+                return "``\(convertMember(x.output.2))``"
+            case "enum":
+                if let cdef {
+                    if let enums = cdef.enums {
+                        // If it is a local enum
+                        if enums.contains(where: { $0.name == x.output.2 }) {
+                            return "``\(cdef.name)/\(x.output.2)``"
                         }
                     }
-                    return "``\(getGodotDocType(SimpleType(type: "enum::" + x.output.2)))``"
-                    
-                default:
-                    print ("Doc: Error, unexpected \(x.output.1) tag")
-                    return "[\(x.output.1) \(x.output.2)]"
                 }
-            })
-            
-            mod = mod.replacing(rxUrl, with: { x in
-                let word = x.output.1
-                let resolved = word.replacing("$DOCS_URL", with: "https://docs.godotengine.org/en/")
-                
-                return "<a href=\"\(resolved)\">"
-            })
-            
-            // [FirstLetterIsUpperCase] is a reference to a type
-            mod = mod.replacing(rxTypeName, with: { x in
-                let word = x.output.1
-                return "``\(mapTypeNameDoc (String (word)))``"
-            })
-            // To avoid the greedy problem, it happens above, but not as much
-            mod = mod.replacing("[b]Note:[/b]", with: "> Note:")
-            mod = mod.replacing("[int]", with: "integer")
-            mod = mod.replacing("[float]", with: "float")
-            mod = mod.replacing("[b]Warning:[/b]", with: "> Warning:")
-            mod = mod.replacing("[i]", with: "_")
-            mod = mod.replacing("[/i]", with: "_")
-            mod = mod.replacing("[b]", with: "**")
-            mod = mod.replacing("[/b]", with: "**")
-            mod = mod.replacing("[code]", with: "`")
-            mod = mod.replacing("[/code]", with: "`")
-            mod = mod.replacing("[/url]", with: "</a>")
-            mod = mod.trimmingPrefix(rxEmptyLeading)
-            // TODO
-            // [member X]
-            // [signal X]
-            
-        }
+                return "``\(getGodotDocType(SimpleType(type: "enum::" + x.output.2)))``"
+
+            default:
+                print ("Doc: Error, unexpected \(x.output.1) tag")
+                return "[\(x.output.1) \(x.output.2)]"
+            }
+        })
+
+        mod = mod.replacing(rxUrl, with: { x in
+            let word = x.output.1
+            let resolved = word.replacing("$DOCS_URL", with: "https://docs.godotengine.org/en/")
+
+            return "<a href=\"\(resolved)\">"
+        })
+
+        // [FirstLetterIsUpperCase] is a reference to a type
+        mod = mod.replacing(rxTypeName, with: { x in
+            let word = x.output.1
+            return "``\(mapTypeNameDoc (String (word)))``"
+        })
+        // To avoid the greedy problem, it happens above, but not as much
+        mod = mod.replacing("[b]Note:[/b]", with: "> Note:")
+        mod = mod.replacing("[int]", with: "integer")
+        mod = mod.replacing("[float]", with: "float")
+        mod = mod.replacing("[b]Warning:[/b]", with: "> Warning:")
+        mod = mod.replacing("[i]", with: "_")
+        mod = mod.replacing("[/i]", with: "_")
+        mod = mod.replacing("[b]", with: "**")
+        mod = mod.replacing("[/b]", with: "**")
+        mod = mod.replacing("[code]", with: "`")
+        mod = mod.replacing("[/code]", with: "`")
+        mod = mod.replacing("[/url]", with: "</a>")
+        mod = mod.trimmingPrefix(rxEmptyLeading)
+        // TODO
+        // [member X]
+        // [signal X]
+
         if lines.count > 1 {
             p (String (mod)+"\n")
         } else {

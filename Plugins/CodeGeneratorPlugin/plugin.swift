@@ -21,18 +21,7 @@ import PackagePlugin
             return []
         }
 
-        let preparedGenerator = context.package.directoryURL
-            .appending([".build-tools", "Generator"])
-        let generator: URL
-        if FileManager.default.isExecutableFile(atPath: preparedGenerator.path) {
-            generator = preparedGenerator
-        } else {
-            do {
-                generator = try context.tool(named: "Generator").url
-            } catch {
-                throw PluginError.missingPreparedGenerator(preparedGenerator.path)
-            }
-        }
+        let generator = try context.tool(named: "Generator").url
 
         let api = context.package.directoryURL
             .appending(["Sources", "ExtensionApi", "extension_api.json"])
@@ -294,13 +283,10 @@ import PackagePlugin
 }
 
 enum PluginError: Error, CustomStringConvertible {
-    case missingPreparedGenerator(String)
     case staticCachesWithoutMultiProcess(String)
 
     var description: String {
         switch self {
-        case .missingPreparedGenerator(let path):
-            return "Missing SwiftGodot Generator at \(path). Run `make prep` from the SwiftGodot repository root."
         case .staticCachesWithoutMultiProcess(let target):
             return "\(target) is built with staticCachesOnMacOS but without the with_multi_process trait. Enable the trait on the SwiftGodot package reference of the host project (Xcode: the package's `traits` entry in the project file), or set staticCachesOnMacOS to false in Package.swift."
         }
@@ -411,6 +397,10 @@ let core: [String] = [
     "AnimationNodeBlendSpace1D.swift",
     "AnimationNodeBlendTree.swift",
     "AnimationNodeExtension.swift",
+    "AnimationNodeObserver.swift",
+    "AnimationNodeObserverBlendSpace.swift",
+    "AnimationNodeObserverOneShot.swift",
+    "AnimationNodeObserverTransition.swift",
     "AnimationNodeOneShot.swift",
     "AnimationNodeOutput.swift",
     "AnimationNodeStateMachine.swift",
@@ -541,6 +531,8 @@ let core: [String] = [
     "FontFile.swift",
     "FontVariation.swift",
     "FramebufferCacheRD.swift",
+    "FuzzySearch.swift",
+    "FuzzySearchMatch.swift",
     "GDExtension.swift",
     "GDExtensionManager.swift",
     "GDScript.swift",
@@ -645,6 +637,10 @@ let core: [String] = [
     "ParticleProcessMaterial.swift",
     "Performance.swift",
     "PhysicalSkyMaterial.swift",
+    "PhysicsCastMotionResult2D.swift",
+    "PhysicsCastMotionResult3D.swift",
+    "PhysicsCollideShapeResult2D.swift",
+    "PhysicsCollideShapeResult3D.swift",
     "PhysicsDirectBodyState2D.swift",
     "PhysicsDirectBodyState2DExtension.swift",
     "PhysicsDirectBodyState3D.swift",
@@ -653,6 +649,14 @@ let core: [String] = [
     "PhysicsDirectSpaceState2DExtension.swift",
     "PhysicsDirectSpaceState3D.swift",
     "PhysicsDirectSpaceState3DExtension.swift",
+    "PhysicsGetRestInfoResult2D.swift",
+    "PhysicsGetRestInfoResult3D.swift",
+    "PhysicsIntersectPointResult2D.swift",
+    "PhysicsIntersectPointResult3D.swift",
+    "PhysicsIntersectRayResult2D.swift",
+    "PhysicsIntersectRayResult3D.swift",
+    "PhysicsIntersectShapeResult2D.swift",
+    "PhysicsIntersectShapeResult3D.swift",
     "PhysicsMaterial.swift",
     "PhysicsPointQueryParameters2D.swift",
     "PhysicsPointQueryParameters3D.swift",
@@ -786,6 +790,7 @@ let core: [String] = [
     "StreamPeerTCP.swift",
     "StreamPeerTLS.swift",
     "StreamPeerUDS.swift",
+    "StreamedTexture2D.swift",
     "StyleBox.swift",
     "StyleBoxEmpty.swift",
     "StyleBoxFlat.swift",
@@ -812,6 +817,7 @@ let core: [String] = [
     "TextureCubemapRD.swift",
     "TextureLayered.swift",
     "TextureLayeredRD.swift",
+    "TextureStreaming.swift",
     "Theme.swift",
     "ThemeDB.swift",
     "Thread.swift",
@@ -843,6 +849,7 @@ let core: [String] = [
     "Viewport.swift",
     "ViewportTexture.swift",
     "VisualShader.swift",
+    "VisualShaderGroup.swift",
     "VisualShaderNode.swift",
     "VisualShaderNodeCustom.swift",
     "VoxelGIData.swift",
@@ -986,6 +993,7 @@ let threeD: [String] = [
     "AudioStreamPlayer3D.swift",
     "BoneAttachment3D.swift",
     "BoneConstraint3D.swift",
+    "BoneSpaceAdjuster3D.swift",
     "BoneTwistDisperser3D.swift",
     "BoxOccluder3D.swift",
     "BoxShape3D.swift",
@@ -1049,6 +1057,7 @@ let threeD: [String] = [
     "LightmapGI.swift",
     "LightmapProbe.swift",
     "LimitAngularVelocityModifier3D.swift",
+    "LineBase3D.swift",
     "LookAtModifier3D.swift",
     "Marker3D.swift",
     "MeshInstance3D.swift",
@@ -1103,6 +1112,7 @@ let threeD: [String] = [
     "StaticBody3D.swift",
     "Texture3D.swift",
     "Texture3DRD.swift",
+    "Trail3D.swift",
     "TwoBoneIK3D.swift",
     "VehicleBody3D.swift",
     "VehicleWheel3D.swift",
@@ -1204,6 +1214,7 @@ let xr: [String] = [
     "OpenXRDpadBindingModifier.swift",
     "OpenXRExtensionWrapper.swift",
     "OpenXRExtensionWrapperExtension.swift",
+    "OpenXRFoveatedInsetViewport.swift",
     "OpenXRFrameSynthesisExtension.swift",
     "OpenXRFutureExtension.swift",
     "OpenXRFutureResult.swift",
@@ -1240,6 +1251,9 @@ let xr: [String] = [
     "OpenXRSpatialComponentPlaneAlignmentList.swift",
     "OpenXRSpatialComponentPlaneSemanticLabelList.swift",
     "OpenXRSpatialComponentPolygon2DList.swift",
+    "OpenXRSpatialContainerExtension.swift",
+    "OpenXRSpatialContainerSelfRenderingExtension.swift",
+    "OpenXRSpatialContainerState.swift",
     "OpenXRSpatialContextPersistenceConfig.swift",
     "OpenXRSpatialEntityExtension.swift",
     "OpenXRSpatialEntityTracker.swift",
@@ -1299,7 +1313,10 @@ let visualShaderNodes: [String] = [
     "VisualShaderNodeFrame.swift",
     "VisualShaderNodeFresnel.swift",
     "VisualShaderNodeGlobalExpression.swift",
+    "VisualShaderNodeGroup.swift",
     "VisualShaderNodeGroupBase.swift",
+    "VisualShaderNodeGroupInput.swift",
+    "VisualShaderNodeGroupOutput.swift",
     "VisualShaderNodeIf.swift",
     "VisualShaderNodeInput.swift",
     "VisualShaderNodeIntConstant.swift",
@@ -1449,6 +1466,8 @@ let editor: [String] = [
     "ScriptEditorBase.swift",
     "OpenXRBindingModifierEditor.swift",
     "ResourceImporterSVG.swift",
+    "ResourceImporterStreamedTexture.swift",
+    "ScenePaint2DEditor.swift",
 ]
 
 extension URL {

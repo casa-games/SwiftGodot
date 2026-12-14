@@ -46,10 +46,10 @@ use cases:
   scene tree of the currently edited scene. This is a powerful feature which 
   also comes with caveats, as the editor does not include protections for 
   potential misuse of `@Godot(.tool)` scripts. Be extremely cautious when 
-  manipulating the scene tree, especially via ``Node/queueFree``, as it can
+  manipulating the scene tree, especially via `Node.queueFree`, as it can
   cause crashes if you free a node while the editor runs logic involving it.
 
-# Detecting the Editor
+## Detecting the Editor
 
 In your code, you can call the ``Engine/isEditorHint()`` to determine whether
 the code is running inside the editor or in the game, and adjust your various

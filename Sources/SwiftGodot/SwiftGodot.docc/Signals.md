@@ -14,7 +14,7 @@ as a low-level framework to manually connect to signals and a mechanism to
 define your own signals.
 
 Objects that emit signals typically do so by using the ``Object/emit(signal:)`` 
-method (or the lower-level ``Object/emitSignal(signal:_:)``
+method (or the lower-level `Object.emitSignal(signal:_:)`
 function) which takes as a parameter the ``StringName`` of the signal as well
 as an optional list of additional arguments.   And users can connect to those
 signals and direct a method to be invoked when they are raised.
@@ -58,6 +58,14 @@ class Demo: Node {
     }
 }
 ```
+
+## Synchronous engine-thread signals
+
+Use `try signal.connectImmediate { ... }` on ``GodotMainActor`` for a typed signal
+that must update state inside the emission. The listener runs synchronously on
+every emission until disconnected. Keep the token and call `signal.disconnect(token)`
+when done. The callback checks actor isolation. Only use it when every emission
+runs on Godot's main thread. For worker emissions, use an asynchronous wait.
 
 ## One-shot signals
 
@@ -152,10 +160,10 @@ the await throws ``SignalAwaitError/payloadMismatch(_:)``.
 
 ### Which thread resumes
 
-**Execution resumes on the actor you awaited from.** Await from ``GodotMainActor`` and the
-code after the await runs on Godot's main thread, when the actor next runs its jobs. Await from a
-bare `Task { }` - which is isolated to nothing - and it resumes on the cooperative thread
-pool, where you must not touch the scene tree.
+**Execution resumes on the actor you awaited from.** An async signal wait has no
+frame deadline. On ``GodotMainActor``, the task continues on Godot's main thread
+when the resumed job reaches the executor and runs. Tasks without actor isolation
+can resume on a cooperative worker, where you must avoid touching the scene tree.
 
 Do not use `@MainActor` for this. It is not guaranteed to be Godot's main thread on any
 platform, and on several platforms it never is. See <doc:Concurrency> for the timing rules.
@@ -308,7 +316,7 @@ on the signal's property. If the signal takes arguments, the emit() method
 will accept arguments of the correct types.
 
 You can also use this method to emit built-in signals on a foreign object,
-such as the ``ready`` signal on a ``Node`` instance, to pretend the object
+such as the `ready` signal on a ``Node`` instance, to pretend the object
 triggered that signal.
 
 I will not pass any judgement on this, I merely want to empower you to get the 

@@ -23,7 +23,7 @@ private nonisolated(nonsending) func operationThreadFromNonsending() async -> Bo
 }
 
 @SwiftGodotTestSuite
-final class ConcurrencyAssumptionTests {
+final class ConcurrencyAssumptionTests: Sendable {
     /// `withTaskCancellationHandler`'s operation runs on the caller's actor when called
     /// from code isolated to it.
     @GodotMainActor

@@ -25,42 +25,84 @@ enum MarshaledArgumentsCount {
     case expression(String)
 }
 
-enum GeneratedMethodKind {
+nonisolated enum GeneratedMethodKind: Sendable {
     case classMethod
     case utilityFunction
 }
 
-protocol NonCriticalError: Error {
-    var explanation: String { get }
-}
-
-@discardableResult
-func performExplaniningNonCriticalErrors<T>(_ body: () throws -> T) -> T? {
+/// Returning a partial Swift API after a translation error is a build failure.
+func emitCheckedMethod(_ body: () throws -> Void) {
     do {
-        return try body()
-    } catch let error as NonCriticalError {
-        print(error.explanation)
-        return nil
+        try body()
     } catch {
-        fatalError(error.localizedDescription)
+        FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+        exit(EXIT_FAILURE)
     }
 }
 
-enum MethodGenError: NonCriticalError {
+enum MethodGenError: Error, CustomStringConvertible {
     case unsupportedArgument(typeName: String, methodName: String, argumentName: String, argumentTypeName: String, reason: String)
-    
-    var explanation: String {
+
+    var description: String {
         switch self {
         case let .unsupportedArgument(typeName, methodName, argumentName, argumentTypeName, reason):
-            return """
-            Skipping \(typeName).\(methodName)
-                Reason - \(reason)
-                    \(argumentName): \(argumentTypeName)
-            
-            """
+            return "Cannot generate \(typeName).\(methodName) (\(argumentName): \(argumentTypeName)). \(reason)"
         }
     }
 }
+
+/// Explicitly reviewed 4.8 native pointers without a safe Swift argument representation.
+/// Keep this list in sync with the generator coverage test when adding support.
+private let unsupportedPointerMethods: Set<String> = [
+    "GDExtensionManager.load_extension_from_function",
+    "MultiplayerPeerExtension._get_packet",
+    "MultiplayerPeerExtension._put_packet",
+    "OpenXRExtensionWrapper._set_system_properties_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_instance_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_session_create_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_swapchain_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_hand_joint_locations_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_projection_views_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_frame_wait_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_frame_end_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_projection_layer_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_view_locate_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_spatial_container_views_locate_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_reference_space_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_spatial_container_create_info_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_view_configuration_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_viewport_composition_layer_and_get_next_pointer",
+    "OpenXRExtensionWrapper._set_android_surface_swapchain_create_info_and_get_next_pointer",
+    "PacketPeerExtension._get_packet",
+    "PacketPeerExtension._put_packet",
+    "PhysicsDirectSpaceState2DExtension._intersect_ray",
+    "PhysicsDirectSpaceState2DExtension._intersect_point",
+    "PhysicsDirectSpaceState2DExtension._intersect_shape",
+    "PhysicsDirectSpaceState2DExtension._cast_motion",
+    "PhysicsDirectSpaceState2DExtension._collide_shape",
+    "PhysicsDirectSpaceState2DExtension._rest_info",
+    "PhysicsDirectSpaceState3DExtension._intersect_ray",
+    "PhysicsDirectSpaceState3DExtension._intersect_point",
+    "PhysicsDirectSpaceState3DExtension._intersect_shape",
+    "PhysicsDirectSpaceState3DExtension._cast_motion",
+    "PhysicsDirectSpaceState3DExtension._collide_shape",
+    "PhysicsDirectSpaceState3DExtension._rest_info",
+    "PhysicsServer2DExtension._shape_collide",
+    "PhysicsServer2DExtension._body_collide_shape",
+    "PhysicsServer2DExtension._body_test_motion",
+    "PhysicsServer3DExtension._body_test_motion",
+    "ScriptExtension._placeholder_erased",
+    "ScriptLanguageExtension._profiling_get_accumulated_data",
+    "ScriptLanguageExtension._profiling_get_frame_data",
+    "StreamPeerExtension._get_data",
+    "StreamPeerExtension._get_partial_data",
+    "StreamPeerExtension._put_data",
+    "StreamPeerExtension._put_partial_data",
+    "TextServerExtension._font_set_data_ptr",
+    "TextServerExtension._shaped_text_get_carets",
+    "WebRTCDataChannelExtension._get_packet",
+    "WebRTCDataChannelExtension._put_packet",
+]
 
 /// Parsed `JGodotArgument` that derives what's the proper strategy for processing the argument and marshaling it
 struct MethodArgument {
@@ -77,8 +119,7 @@ struct MethodArgument {
         /// e.g. Object.handle
         case objectRef(isOptional: Bool)
         
-        /// e.g. TypedArray<Object>, TypedArray<Float>
-        case typedArray(String)
+        case container(GodotContainerType)
         
         /// Implicit GString -> String
         case string
@@ -179,15 +220,17 @@ struct MethodArgument {
                 }
             case 2:
                 let prefix = tokens[0]
-                let name = tokens[1]
                 
                 switch prefix {
                 case "bitfield":
                     translation = .rawValue
                 case "enum":
                     translation = .rawValue
-                case "typedarray":
-                    translation = .typedArray(String(name))
+                case "typedarray", "typeddictionary":
+                    guard let type = GodotContainerType(src.type) else {
+                        throw makeError(reason: "Malformed typed container")
+                    }
+                    translation = .container(type)
                 default:
                     throw makeError(reason: "Unknown prefix '\(prefix)'")
                 }
@@ -224,8 +267,8 @@ func preparingArguments(_ p: Printer, arguments: [MethodArgument], body: () -> V
                 }
             case .rawValue:
                 accessor = "\(argument.name).rawValue"
-            case .typedArray:
-                accessor = "\(argument.name).array.content"
+            case .container(let type):
+                accessor = "\(argument.name).\(type.storage).content"
             case .cPointer:
                 accessor = "\(argument.name)"
             case .directPromoted(let promotedType):
@@ -432,24 +475,19 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     
     var registerVirtualMethodName: String? = nil
     
-    let containsUnsupportedCPointerTypes = arguments
-        .filter { arg in arg.type.contains("*") }
-        .contains { arg in
-            switch arg.type {
-            case "const void*", "AudioFrame*":
-                // supported
-                return false
-            default:
-                return true
-            }
+    if let pointer = arguments.first(where: { argument in
+        argument.type.contains("*")
+            && !["const void*", "AudioFrame*", "const AudioFrame*", "const int32_t*"].contains(argument.type)
+    }) {
+        guard unsupportedPointerMethods.contains("\(className).\(method.name)") else {
+            throw MethodGenError.unsupportedArgument(
+                typeName: className, methodName: method.name, argumentName: pointer.name,
+                argumentTypeName: pointer.type, reason: "Unsupported native pointer"
+            )
         }
-    
-    if containsUnsupportedCPointerTypes {
-        // TODO
-        // print("Skipping \(className).\(method.name), unsupported c pointer type")
         return nil
     }
-    
+
     let bindName = "method_\(method.name)"
     var visibilityAttribute: String?
     let omitAllArgumentLabels: Bool
@@ -460,8 +498,10 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     let inlineAttribute: String?
     let documentationVisibilityAttribute: String?
     if let methodHash = method.optionalHash {
-        // get_class and unreference are also called by Wrapped
-        let staticVarVisibility = if bindName != "method_get_class" && bindName != "method_unreference" { "fileprivate" } else { "" }
+        // Wrapped needs these bindings while managing native handles without a live wrapper.
+        let runtimeBinding = (className == "Object" && bindName == "method_get_class")
+            || (className == "RefCounted" && ["method_unreference", "method_get_reference_count"].contains(bindName))
+        let staticVarVisibility = runtimeBinding ? "" : "fileprivate"
         switch generatedMethodKind {
         case .classMethod:
             p.staticProperty(visibility: staticVarVisibility, isStored: true, name: bindName, type: "GDExtensionMethodBindPtr") {
@@ -606,8 +646,10 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 } else {
                     if godotReturnType == "Variant" {
                         return "var _result: Variant.ContentType = Variant.zero"
-                    } else if godotReturnType.starts(with: "enum::") {
-                        return "var _result: Int64 = 0 // to avoid packed enums on the stack"
+                    } else if godotReturnType.starts(with: "enum::") || godotReturnType.starts(with: "bitfield::") {
+                        // Godot's method_ptrcall.h writes both as int64_t. A Swift OptionSet
+                        // can have a resilient layout across the runtime module boundary.
+                        return "var _result: Int64 = 0"
                     } else if returnNeedsWideningStorage {
                         return "var _result: Int64 = 0 // ptrcall encodes every int as int64; see returnNeedsWideningStorage"
                     } else {
@@ -712,6 +754,8 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
         } else if godotReturnType?.starts(with: "typedarray::") ?? false {
             let defaultInit = makeDefaultInit(godotType: godotReturnType!, initCollection: "takingOver: _result")
             return "return \(defaultInit)"
+        } else if godotReturnType?.starts(with: "bitfield::") ?? false {
+            return "return \(returnType)(rawValue: Int(truncatingIfNeeded: _result))"
         } else if godotReturnType?.starts(with: "enum::") ?? false {
             return "if let _enumResult = \(returnType)(rawValue: _result) { return _enumResult }; assertionFailure(\"Unexpected \\(_result) for \(returnType)\"); return \(returnType).allCases.first!"
         } else if godotReturnType == "String" {
@@ -812,7 +856,7 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 }
             }
             
-            func getMethodNameArgument() -> String {
+            @MainActor func getMethodNameArgument() -> String {
                 assert(generatedMethodKind == .classMethod)
                 
                 if staticAttribute == nil {

@@ -181,8 +181,8 @@ so `syncPosition` becomes `sync_position` in RPC calls.
 
 ## See Also
 
-- ``Node/rpc(_:_:)``
-- ``Node/rpcId(_:method:_:)``
+- ``Node/rpc(method:_:)``
+- ``Node/rpcId(peerId:method:_:)``
 - ``Node/rpcConfig(method:config:)``
 - ``MultiplayerAPI/RPCMode``
 - ``MultiplayerPeer/TransferMode``

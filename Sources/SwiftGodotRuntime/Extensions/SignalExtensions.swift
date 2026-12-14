@@ -11,7 +11,7 @@
 //
 
 public extension Signal {
-    /// Await this property to wait for the signal to be emitted once.
+    /// Wait for one emission on the caller’s actor. Resumption has no frame deadline.
     ///
     /// Unlike ``SignalWithArguments/emitted``, the payload is untyped: a ``Signal`` value
     /// carries no static information about its arguments, so you get the raw ``Variant``

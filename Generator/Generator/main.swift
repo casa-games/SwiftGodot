@@ -195,6 +195,8 @@ if availableClassFilterProvided {
 private var structTypes: Set<String> = [
     "const void*",
     "AudioFrame*",
+    "const AudioFrame*",
+    "const int32_t*",
     "Float",
     "Int",
     "float",
@@ -255,13 +257,13 @@ if combineOutput {
 //#endif
 
 struct Generator {
-    func run() async throws {
-        let coreDefPrinter = await PrinterFactory.shared.initPrinter("core-defs", withPreamble: true)
+    func run() {
+        let coreDefPrinter = PrinterFactory.shared.initPrinter("core-defs", withPreamble: true)
         generateUnsafePointerHelpers(coreDefPrinter)
         generateEnums(coreDefPrinter, cdef: nil, values: jsonApi.globalEnums, prefix: "")
-        await generateBuiltinClasses(values: jsonApi.builtinClasses, outputDir: generatedBuiltinDir)
-        await generateUtility(values: jsonApi.utilityFunctions, outputDir: generatedBuiltinDir)
-        await generateClasses(values: jsonApi.classes, outputDir: generatedDir)
+        generateBuiltinClasses(values: jsonApi.builtinClasses, outputDir: generatedBuiltinDir)
+        generateUtility(values: jsonApi.utilityFunctions, outputDir: generatedBuiltinDir)
+        generateClasses(values: jsonApi.classes, outputDir: generatedDir)
 
         generateVariantGodotInterface(coreDefPrinter)
         generateNativeStructures(coreDefPrinter, values: jsonApi.nativeStructures)
@@ -271,17 +273,9 @@ struct Generator {
         }
 
         if combineOutput {
-            await PrinterFactory.shared.saveMultiplexed(outputDir)
+            PrinterFactory.shared.saveMultiplexed(outputDir)
         }
     }
 }
 
-let semaphore = DispatchSemaphore(value: 0)
-let _ = Task {
-    let generator = Generator()
-    try! await generator.run()
-    semaphore.signal()
-}
-semaphore.wait()
-
-//print ("Done")
+Generator().run()

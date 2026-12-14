@@ -1,0 +1,7 @@
+config_version=5
+[application]
+config/name="Context probe"
+[editor_plugins]
+enabled=PackedStringArray("res://addons/context_menu/plugin.cfg")
+[rendering]
+renderer/rendering_method="gl_compatibility"

@@ -15,7 +15,7 @@ Scenarios when Godot to/from Swift translations happen:
     let callable = Callable { (int: Int, bool: Bool) -> String in 
         "\(int)\(bool)"
     }
-    ```    
+    ```
     - `argument when` called: Godot -> Swift
     - `return value` called: Swift -> Godot
 
@@ -24,9 +24,9 @@ Scenarios when Godot to/from Swift translations happen:
 If nothing in the type section is specified about the scenarios, it means the type is allowed in all of those.
 
 `Toll-free bridging` means that performance cost of translation is negligible.
-# Swift types
+## Swift types
 
-#### Swift ``Bool`` – Godot `bool`
+#### Swift `Bool` – Godot `bool`
 Toll-free bridging.
 ```swift
 @Godot class CustomNode: Node {
@@ -46,7 +46,7 @@ Toll-free bridging.
 #### Swift `String` – Godot `String` (SwiftGodot `GString`)
 _NOT_ toll-free bridging (`Swift.String` <-> `GString` conversion requires allocation and parsing the underlying utf8)
 
-Original Godot API declaring usage of Godot `String` uses Swift ``String``. Conversion happens automatically.
+Original Godot API declaring usage of Godot `String` uses Swift `String`. Conversion happens automatically.
 
 ```swift
 @Godot class CustomNode: Node {
@@ -64,11 +64,11 @@ _NOT_ toll-free bridging (`Swift.String` <-> `GString` conversion requires alloc
 }
 ```
 ---
-#### Swift ``BinaryInteger`` - Godot `int`
+#### Swift `BinaryInteger` - Godot `int`
 Toll-free bridging.
-Concrete types: ``Int``, ``UInt``, ``Int64``, ``Int32``, ``Int16``, ``Int8``, ``UInt64``, ``UInt32``, ``UInt16``, ``UInt8``
+Concrete types: `Int`, `UInt`, `Int64`, `Int32`, `Int16`, `Int8`, `UInt64`, `UInt32`, `UInt16`, `UInt8`
 
-Godot uses `Int64` as a storage. 
+Godot uses `Int64` as a storage.
 
 If Godot calls Swift and passes a value that doesn't fit the declared integer width,
 unwrapping fails:
@@ -91,15 +91,15 @@ Int32.fromVariant(Int.max.toVariant()) // is `nil`
 ```swift
 @Godot class CustomNode: Node {
     @Export var variable: Int? = 150
-    // Godot will see `Variant variable`    
+    // Godot will see `Variant variable`
 }
 ```
 ---
 
-#### Swift ``BinaryFloatingPoint`` - Godot `float`
+#### Swift `BinaryFloatingPoint` - Godot `float`
 Toll-free bridging.
-Concrete types: ``Double``, ``Float``
-Godot uses ``Double`` as a storage. 
+Concrete types: `Double`, `Float`
+Godot uses `Double` as a storage.
 
 ```swift
 @Godot class CustomNode: Node {
@@ -151,14 +151,14 @@ No `async` and `throw` specifiers are allowed.
 }
 ```
 ---
-#### Swift `Void` (aka empty tuple `()`) 
+#### Swift `Void` (aka empty tuple `()`)
 Toll-free bridging.
 ##### Scenarios allowed:
 - Returned value from `@Callable` function
 - Returned value from Swift closure
 ---
-#### Swift ``Array`` - Godot `Array[type]` 
-Only ``Swift.Array`` with `Element`s of Godot builtin types or *optional*(!) ``Object``-derived types are allowed.
+#### Swift `Array` - Godot `Array[type]`
+Only `Swift.Array` with `Element`s of Godot builtin types or *optional*(!) ``Object``-derived types are allowed.
 Expensive bridging, operations takes O(n) during each translation.
 
 Implemented via ``GodotBuiltinConvertible``
@@ -175,8 +175,8 @@ Prefer using `TypedArray` for frequent operations
 }
 ```
 
-#### Swift Optional ``Array`` - Godot `Variant`
-Only ``Swift.Array`` with `Element`s of Godot builtin types or *optional*(!) ``Object``-derived types are allowed.
+#### Swift Optional `Array` - Godot `Variant`
+Only `Swift.Array` with `Element`s of Godot builtin types or *optional*(!) ``Object``-derived types are allowed.
 Expensive bridging, operations takes O(n) during each translation.
 
 Implemented via ``GodotBuiltinConvertible``
@@ -198,9 +198,9 @@ Prefer using `TypedArray` for frequent operations
 Toll-free bridging, but:
 * If `RawValue` == `String` - requires `Swift.String` <-> `SwiftGodot.GString` conversion and `Hashable` lookup to decide if enum indeed has a case represented by such string.
 
-Only ``RawRepresentable`` enums are allowed. `RawValue` must be ``BinaryInteger``, ``String`` or ``Bool``
+Only `RawRepresentable` enums are allowed. `RawValue` must be `BinaryInteger`, `String` or `Bool`
 
-``CaseIterable`` enum with ``RawValue: BinaryInteger`` also generate a named picker in Editor.
+`CaseIterable` enum with `RawValue: BinaryInteger` also generate a named picker in Editor.
 
 ```swift
 enum BoolEnum: Bool {
@@ -238,12 +238,12 @@ enum SelectionEnum: Int, CaseIterable {
     // Godot will see `String variable2`
 
     @Export var variable3 = SelectionEnum.jack
-    // Godot will see `int variable3`, 
+    // Godot will see `int variable3`,
     // Editor will provide a selection from `the`, `house`, `that`, `jack`, `built` for the property
 }
 ```
 
-# SwiftGodot types
+## SwiftGodot types
 
 #### SwiftGodot ``Variant`` - Godot `Variant`
 _NOT_ toll-free bridging. Requires a heap allocation of `Variant` every time value is translated from Godot.
@@ -256,7 +256,7 @@ Guaranteed to contain non-nil Godot value.
     // Godot will see `Variant variable`
 }
 ```
-#### SwiftGodot ``Variant?`` - Godot `Variant`
+#### SwiftGodot `Variant?` - Godot `Variant`
 _NOT_ toll-free bridging. Requires a heap allocation of `Variant` every time non-nil value is translated from Godot.
 
 `Variant?.some` - Godot `Variant` containing non-`null` value.
@@ -283,7 +283,7 @@ All dumb Godot builtin types such as: ``Projection``, ``Vector3``, that basicall
 }
 ```
 
-#### SwiftGodot ``Optional`` dumb types - Godot `Variant`
+#### SwiftGodot `Optional` dumb types - Godot `Variant`
 Toll-free bridging.
 ```swift
 @Godot class CustomNode: Node {
@@ -306,7 +306,7 @@ These types appear exactly as they are in Godot except `GString`(Godot `String`)
 }
 ```
 
-#### SwiftGodot ``Optional`` reference types - Godot `Variant`
+#### SwiftGodot `Optional` reference types - Godot `Variant`
 _NOT_ toll-free bridging. Requires a heap allocation of the Swift wrapper every time the non-nil value is translated from `Godot` to `Swift`.
 ```swift
 @Godot class CustomNode: Node {
@@ -333,7 +333,7 @@ Guaranteed to be non-nil.
 }
 ```
 
-#### SwiftGodot ``Optional`` ``Object``-derived types - Godot `Object`-derived types
+#### SwiftGodot `Optional` ``Object``-derived types - Godot `Object`-derived types
 _Almost_ toll-free bridging:
 Allocation only happens when Godot object never seen by Swift shows up during Godot -> Swift translation.
 
@@ -374,8 +374,8 @@ _NOT_ toll-free bridging. Requires a heap allocation of the Swift wrapper every 
 ```
 ---
 
-# Your custom types
-#### ``Optional`` and non-optional `@Godot` classes - Godot `Object`-derived types
+## Your custom types
+#### `Optional` and non-optional `@Godot` classes - Godot `Object`-derived types
 _Almost_ toll-free bridging.
 Allocation only happens when type is initialized. That's how classes work in Swift.
 
@@ -393,7 +393,7 @@ All classes using `@Godot` will be visible in Godot exactly as you name it.
 }
 ```
 
-#### ``Optional`` and non-optional VariantConvertible - Godot `Variant`
+#### `Optional` and non-optional VariantConvertible - Godot `Variant`
 _Maybe_ toll-free bridging:
 1. The conversion runtime doesn't require allocations.
 2. Cost of conversions depends on how expensive your `VariantConvertible` implementation is. Conversion will happened every time the type is translated back and forth between Swift and Godot.
@@ -419,7 +419,7 @@ extension Date: VariantConvertible {
 }
 ```
 
-#### ``GodotBuiltinConvertible`` - Corresponding Godot builtin types 
+#### ``GodotBuiltinConvertible`` - Corresponding Godot builtin types
 _Maybe_ toll-free bridging:
 1. The conversion runtime doesn't require allocations.
 2. Cost of conversions depends on how expensive your `GodotBuiltinConvertible` implementation is. Conversion will happened every time the type is translated back and forth between Swift and Godot.

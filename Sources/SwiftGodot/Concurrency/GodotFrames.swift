@@ -8,6 +8,7 @@
 //
 
 @_spi(SwiftGodotRuntimePrivate) import SwiftGodotRuntime
+import Synchronization
 
 /// Whether a task's owner lets it advance this frame.
 enum OwnerState {
@@ -32,23 +33,56 @@ final class FramesOwner: @unchecked Sendable {
     }
 }
 
+/// Route only the frame continuation's Swift runtime work through the engine
+/// queue. The resumed job retains its own cancellation state and task locals.
+/// Queue it even on the main thread so tick() finishes before any waiter runs.
+private final class FrameWaitExecutor: TaskExecutor {
+    static let shared = FrameWaitExecutor()
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let pending = UnownedJob(job)
+        Task { @GodotMainActor in
+            pending.runSynchronously(
+                isolatedTo: GodotMainActor.shared.unownedExecutor,
+                taskExecutor: self.asUnownedTaskExecutor())
+        }
+    }
+}
+
 /// Waiting for a frame, resumed when the owner is able to process.
 final class FrameClock: @unchecked Sendable {
     static let shared = FrameClock()
 
-    struct Waiter {
+    struct Waiter: Sendable {
         let owner: FramesOwner?
         /// The `GodotTasks` task waiting, so cancelling it can resume the wait at once.
         let taskToken: UInt64?
         let continuation: CheckedContinuation<Void, any Error>
     }
 
-    private let lock = NIOLock()
-    private var nextToken: UInt64 = 0
-    private var waiters: [Waiter] = []
-    private var lastDelta: Double = 0
-    private var lastTicks: UInt?
-    private var isShutDown = false
+    private struct Queue: Sendable {
+        var nextToken: UInt64 = 0
+        var waiters: [Waiter] = []
+        var lastDelta: Double = 0
+        var isShutDown = false
+
+        /// Reserve the handoff before a waiter leaves the queue. Shutdown
+        /// sees either a queued waiter or the reservation, even when a worker
+        /// is interrupted before it can resume the continuation.
+        mutating func take(where matches: (Waiter) -> Bool) -> [Waiter] {
+            var removed: [Waiter] = []
+            waiters.removeAll { waiter in
+                guard matches(waiter) else { return false }
+                GodotMainActorHooks.willResumeFrameWait()
+                removed.append(waiter)
+                return true
+            }
+            return removed
+        }
+    }
+
+    private let queue = Synchronization.Mutex(Queue())
+    private var lastTicks: UInt? // Engine thread only.
 
     private init() {
         GodotMainActorHooks.install(
@@ -61,90 +95,70 @@ final class FrameClock: @unchecked Sendable {
 
     /// The process delta of the latest frame.
     var delta: Double {
-        lock.withLock { lastDelta }
+        queue.withLock { $0.lastDelta }
     }
 
     func makeTaskToken() -> UInt64 {
-        lock.withLock {
-            nextToken += 1
-            return nextToken
+        queue.withLock {
+            $0.nextToken += 1
+            return $0.nextToken
         }
     }
 
-    /// Adds a waiter, or returns `false` once the engine is shutting down.
+    /// A worker can cancel after next() checks cancellation but before registration.
     func add(_ waiter: Waiter) -> Bool {
-        lock.withLock {
-            guard !isShutDown else { return false }
-            waiters.append(waiter)
+        queue.withLock { state in
+            guard !state.isShutDown, !Task.isCancelled else { return false }
+            state.waiters.append(waiter)
             return true
         }
     }
 
-    private func resume(_ waiter: Waiter, throwing error: (any Error)? = nil) {
-        GodotMainActorHooks.willResume()
-        if let error {
-            waiter.continuation.resume(throwing: error)
-        } else {
-            waiter.continuation.resume()
-        }
-    }
-
-    /// Resumes a task's waits early, throwing `CancellationError`.
     func cancel(taskToken: UInt64) {
-        let removed = lock.withLock { () -> [Waiter] in
-            let removed = waiters.filter { $0.taskToken == taskToken }
-            waiters.removeAll { $0.taskToken == taskToken }
-            return removed
-        }
+        let removed = queue.withLock { $0.take { $0.taskToken == taskToken } }
         for waiter in removed {
-            resume(waiter, throwing: CancellationError())
+            waiter.continuation.resume(throwing: CancellationError())
         }
     }
 
-    /// Ends every wait with `CancellationError`, and refuses new ones.
     private func shutDown() {
-        let waiting = lock.withLock { () -> [Waiter] in
-            isShutDown = true
-            defer { waiters.removeAll() }
-            return waiters
+        let waiting = queue.withLock { state in
+            state.isShutDown = true
+            return state.take { _ in true }
         }
         for waiter in waiting {
-            resume(waiter, throwing: CancellationError())
+            waiter.continuation.resume(throwing: CancellationError())
         }
     }
 
-    /// Called on the main thread at the start of each frame.
+    /// Called only on the engine thread. Leave paused waiters visible to
+    /// worker cancellation while querying their owners outside the lock.
     private func tick() {
         let delta = frameDelta()
-        let waiting = lock.withLock { () -> [Waiter] in
-            lastDelta = delta
-            defer { waiters.removeAll() }
-            return waiters
+        let owners = queue.withLock { state in
+            state.lastDelta = delta
+            return state.waiters.compactMap(\.owner)
         }
-        guard !waiting.isEmpty else { return }
-
-        var owners: [ObjectIdentifier: OwnerState] = [:]
-        var kept: [Waiter] = []
-        for waiter in waiting {
-            let state: OwnerState
-            if let owner = waiter.owner {
-                let key = ObjectIdentifier(owner)
-                state = owners[key] ?? owner.state
-                owners[key] = state
+        var states: [ObjectIdentifier: OwnerState] = [:]
+        for owner in owners {
+            let key = ObjectIdentifier(owner)
+            if states[key] == nil { states[key] = owner.state }
+        }
+        let ready = queue.withLock { state in
+            state.take { waiter in
+                guard let owner = waiter.owner else { return true }
+                switch states[ObjectIdentifier(owner)] {
+                case .ready, .gone: return true
+                case .paused, nil: return false
+                }
+            }
+        }
+        for waiter in ready {
+            if let owner = waiter.owner, case .gone = states[ObjectIdentifier(owner)] {
+                waiter.continuation.resume(throwing: CancellationError())
             } else {
-                state = .ready
+                waiter.continuation.resume()
             }
-            switch state {
-            case .ready:
-                resume(waiter)
-            case .paused:
-                kept.append(waiter)
-            case .gone:
-                resume(waiter, throwing: CancellationError())
-            }
-        }
-        if !kept.isEmpty {
-            lock.withLockVoid { waiters.insert(contentsOf: kept, at: 0) }
         }
     }
 
@@ -206,23 +220,16 @@ public struct GodotFrames: Sendable {
     @GodotMainActor
     public func next() async throws {
         try Task.checkCancellation()
-        let owner = owner
-        let taskToken = taskToken
         while true {
             do {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                    let waiter = FrameClock.Waiter(owner: owner, taskToken: taskToken, continuation: continuation)
-                    if !FrameClock.shared.add(waiter) {
-                        // Maintain balance just like a frame resume would even though we're shutting down.
-                        GodotMainActorHooks.willResume()
-                        continuation.resume(throwing: CancellationError())
-                    }
+                try await withTaskExecutorPreference(FrameWaitExecutor.shared) {
+                    try await suspendForFrame()
                 }
             } catch {
-                GodotMainActorHooks.arrived()
+                GodotMainActorHooks.frameWaitArrived()
                 throw error
             }
-            GodotMainActorHooks.arrived()
+            GodotMainActorHooks.frameWaitArrived()
             // Cancelled before the task ran, but after this frame's tick
             try Task.checkCancellation()
             // Tasks resumed in one frame arrive in no particular order, and one that ran
@@ -234,6 +241,18 @@ public struct GodotFrames: Sendable {
                 continue
             case .gone:
                 throw CancellationError()
+            }
+        }
+    }
+
+    @GodotMainActor
+    private func suspendForFrame() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let waiter = FrameClock.Waiter(owner: owner, taskToken: taskToken, continuation: continuation)
+            if !FrameClock.shared.add(waiter) {
+                // Balance frameWaitArrived() even when teardown refuses a new wait.
+                GodotMainActorHooks.willResumeFrameWait()
+                continuation.resume(throwing: CancellationError())
             }
         }
     }

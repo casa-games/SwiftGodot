@@ -55,9 +55,10 @@ Task { @GodotMainActor in
 ```
 
 **From synchronous code that Godot calls on its main thread, call the code directly.**
-Godot calls `_ready`, `_process`, `@Callable` methods and signal callbacks on its main
-thread, but Swift does not know that. `GodotMainActor.assumeIsolated` calls isolated code
-immediately, with no task and no delay:
+In an ordinary main-thread processing group, Godot calls `_ready` and `_process` on
+its main thread. Signal callbacks run on the emitting thread by default, which can
+be a worker. Only use `GodotMainActor.assumeIsolated` when you know the call is on
+Godot's main thread. It calls isolated code immediately.
 
 ```swift
 @GodotMainActor
@@ -103,8 +104,7 @@ try await frames.wait(seconds: 0.5)             // process time, scaled by Engin
 try await frames.waitUntil { player.isOnFloor() }
 ```
 
-A wait resumes at the start of the frame, before the usual processing of the nodes. The
-code after the wait sees the same state that the `_process` calls of that frame see.
+A frame wait targets the start of the frame, before node processing. A scoped executor routes the continuation through the engine queue. The preference ends before your code resumes.
 
 Remember these rules:
 
@@ -189,32 +189,54 @@ Call ``GodotTasks/run(_:file:line:_:)`` only on the main thread of Godot. The fu
 stops the program if you call it from a different thread. It is not `@GodotMainActor`,
 so `_ready`, `_process` and `@Callable` methods can call it directly.
 
+### Signal delivery
+
+Use `connectImmediate` when an engine-thread signal must update state before
+the emitter continues. The callback runs inside the emission, so it can reenter
+your code. Keep it short, and disconnect it when the listener is done.
+
+```swift
+@GodotMainActor
+func observeName(of node: Node) throws -> Callable {
+    try node.renamed.connectImmediate {
+        updateHud()
+    }
+}
+// Later, on GodotMainActor, call node.renamed.disconnect(token).
+```
+
+An immediate listener has no deferred option. It checks actor isolation on every
+emission. Emitting from a worker with an immediate listener is a programming
+error and stops the program.
+
+Use `try await signal.emitted` to wait for the first payload with the caller's
+isolation. The one-shot connection consumes a single emission. Neither the
+emitter nor the frame waits for the continuation to run. The task can resume
+later in the same frame or several frames later. A task waiting on
+``GodotMainActor`` can therefore safely return to Godot after a worker emits.
+Cancellation disconnects the listener and throws `CancellationError` if it wins
+the race with delivery. A destroyed target can throw `SignalAwaitError.targetUnavailable`.
+`GodotFrames.wait(for:)` adds owner pause behavior to this same async contract.
+
 ### Shutdown
 
-On Godot 4.5 and later, engine shutdown cancels each ``GodotTasks`` task and each frame
-wait, and then runs them to completion. No task stays suspended on an engine that is
-shutting down, and no task resumes into one.
+On Godot 4.5 and later, shutdown cancels ``GodotTasks`` tasks, frame waits and
+signal waits registered on ``GodotMainActor``. New actor signal waits fail with
+`CancellationError` during teardown. A final drain allows up to 250 ms for
+outstanding frame and signal continuations to arrive for cleanup. This cannot
+guarantee completion of arbitrary work. Jobs submitted after shutdown do not run.
 
-Jobs that are queued for ``GodotMainActor`` after that time do not run. Other tasks that
-are waiting on the actor do not continue. An example is a `Task { @GodotMainActor in ... }`
-that awaits a signal. The engine discards them, as it discards GDScript coroutines that
-are pending at exit.
-
-On versions before Godot 4.5, the engine does not tell extensions that it is shutting
-down. Tasks and frame waits are not cancelled, and the engine discards them.
+Earlier Godot versions have no main loop shutdown callback. Cancel outstanding
+tasks yourself while the scene is still running.
 
 ### Timing
 
-- Jobs queued for ``GodotMainActor`` from any thread run at the start of the next frame.
-  On Godot 4.5 and later, jobs queued during `_process` run after `_process`, in the same
-  frame.
-- If code that runs on ``GodotMainActor`` emits a signal, a task that waits for that
-  signal resumes in the same run of jobs.
-- If other code emits the signal, for example `_process` or `_physics_process`, the task
-  resumes after the `_process` calls of that frame on Godot 4.5 and later. On earlier
-  versions, it resumes at the start of the next frame. GDScript resumes inside the `emit`
-  call.
-- Tasks that resume in the same run of jobs run in no specified order.
+- ``GodotMainActor`` runs queued jobs at frame start. On Godot 4.5 and later it
+  runs another batch after `_process`. Jobs in one batch have no specified order.
+- A scoped task executor keeps frame waits off the cooperative worker pool on
+  systems with `TaskExecutor` support. It also queues the continuation when it
+  originates on the engine thread so the clock can finish its tick first.
+- A live frame never waits for an outstanding continuation. A cancellation reserves its handoff under the queue lock before resuming outside the lock. Only shutdown waits for arrivals, for up to 250 ms.
 - With a custom `MainLoop` that has no `process_frame` signal, jobs run from the frame
   callback of the main loop, after `_process`.
 
@@ -227,20 +249,16 @@ versions it uses only the `process_frame` signal.
 |---|---|---|
 | Executor start | At engine startup | When the first job is queued |
 | Jobs run | At the start of the frame, and after `_process` | At the start of the frame |
-| Signal emitted from `_process` | Task resumes in the same frame | Task resumes in the next frame |
-| Engine shutdown | Tasks and frame waits are cancelled | Tasks and frame waits are discarded |
+| Earliest async delivery from `_process` on the actor | After `_process` | Next frame |
+| Engine shutdown | Cancels managed tasks, frame waits and actor signal waits | No shutdown callback |
 | Custom `MainLoop` without `process_frame` | Supported | Not supported, jobs do not run |
 
 ### Messages in the log
 
-**`GodotMainActor: resumed tasks did not arrive within 5 ms, as the thread pool is busy`**
+**`GodotMainActor: shutdown timed out with … pending signal waits and … frame waits`**
 
-The Swift runtime can send a resumed task through its thread pool before the task gets to
-``GodotMainActor``. At the start of each frame, the actor waits a maximum of 5 ms for
-such tasks. If all threads of the pool are busy, the tasks arrive late. They then run
-later in the frame or in the next frame. No work is lost. SwiftGodot writes this message one
-time only. To prevent the delay, do not block the threads of the Swift thread pool with
-long synchronous work.
+One or more continuations did not arrive during the final drain. Check for blocked
+workers and cancel long-lived tasks before quitting.
 
 **`GodotMainActor: the main loop has no process_frame signal, and this Godot has no main loop callbacks; tasks will not run`**
 

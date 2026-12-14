@@ -22,12 +22,13 @@ struct EntryPointGenerator: ParsableCommand {
     var verbose: Bool = false
 
     mutating func run() throws {
-        let visitor = GodotMacroSearchingVisitor(viewMode: .all, logger: verbose ? logVerbose : nil)
+        let logger: ((String) -> Void)? = verbose ? { print($0) } : nil
+        let visitor = GodotMacroSearchingVisitor(viewMode: .all, logger: logger)
         
         logVerbose("Scanning source files...")
         for file in sourceFiles {
             logVerbose("Scanning '\(file)'...")
-            let source = try String(contentsOf: URL(fileURLWithPath: file))
+            let source = try String(contentsOf: URL(fileURLWithPath: file), encoding: .utf8)
             let fileSyntax = Parser.parse(source: source)
             
             visitor.walk(fileSyntax)

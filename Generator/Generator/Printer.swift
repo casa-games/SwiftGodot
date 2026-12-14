@@ -99,16 +99,20 @@ class Printer {
             visibility = "\(visibility) "
         }
         
+        // Immutable engine-owned method bindings live as long as the process.
+        // C function pointers are already Sendable. Disable stored bindings when
+        // the host supports reinitialization.
+        let storage = type == "GDExtensionMethodBindPtr" ? "nonisolated(unsafe) static let" : "static let"
         if noStaticCaches && isStored && staticCachesOnMacOS {
             p("#if os(macOS)")
-            b("\(visibility)static let \(name): \(type) =", suffix: "()", block: block)
+            b("\(visibility)\(storage) \(name): \(type) =", suffix: "()", block: block)
             p("#else")
             b("\(visibility)static var \(name): \(type)", suffix: "", block: block)
             p("#endif")
         } else if noStaticCaches || !isStored {
             b("\(visibility)static var \(name): \(type)", suffix: "", block: block)
         } else {
-            b("\(visibility)static let \(name): \(type) =", suffix: "()", block: block)
+            b("\(visibility)\(storage) \(name): \(type) =", suffix: "()", block: block)
         }
     }
 
@@ -136,14 +140,14 @@ class Printer {
     func save(_ file: String) {        
         let output = (addPreamble ? Self.preambleText : "") + result
 
-        let existing = try? String(contentsOfFile: file)
+        let existing = try? String(contentsOfFile: file, encoding: .utf8)
         if existing != output {
             try! output.write(toFile: file, atomically: false, encoding: .utf8)
         }
     }
 }
 
-actor PrinterFactory {
+final class PrinterFactory {
     static let shared = PrinterFactory()
 
     private var printers: [Printer] = []
@@ -183,12 +187,7 @@ actor PrinterFactory {
                 .joined(separator: "\n")
             let output = Printer.preambleText + combined
 
-            let url: URL
-            if #available(iOS 17.0, *) {
-                url = URL(fileURLWithPath: root).appending(path: "SwiftGodot\(letter).swift")
-            } else {
-                url = URL(fileURLWithPath: "\(root)/SwiftGodot\(letter).swift)")
-            }
+            let url = URL(fileURLWithPath: root).appending(path: "SwiftGodot\(letter).swift")
             let existing = try? String(contentsOf: url, encoding: .utf8)
             if existing != output {
                 try? output.write(to: url, atomically: false, encoding: .utf8)

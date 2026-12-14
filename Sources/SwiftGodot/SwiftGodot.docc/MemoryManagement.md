@@ -4,7 +4,7 @@ SwiftGodot surfaces various Godot types into the Swift universe in various ways:
 
 - Structures: things like ``Rect2`` or ``Plane``.
 - Simple classes that have their lifecyle managed in a way similar to Swift 
-(``Callable``, ``VariantArray``, ``VariantDictionary``) 
+(``Callable``, ``VariantArray``, ``VariantDictionary``)
 - <doc:Variants>: these are objects that can wrap every other Godot type and are
   used to pass values around in Godot.
 - ``Object``-derived classes: this is what makes up the bulk of Godot classes, things like ``Node``, ``Resource``, ``Image`` and so on.
@@ -17,7 +17,7 @@ historical detail that is not very important).
 
 Object-derived classes expose the functionality of the type in Godot and they
 themselves only contain one value, a pointer to the native Godot object (we call
-this the `handle`).   
+this the `handle`).
 
 SwiftGodot ensures that for every Godot object instance, a single object is
 surfaced in the Swift world.   This means that if two SwiftGodot objects have
@@ -36,14 +36,14 @@ hierarchy of types, based on the rules that are used are as follows:
 ### Object Classes
 
 Subclasses of ``Object`` that are not ``RefCounted`` or ``Node`` must be
-manually released by calling ``Object/free()``. 
+manually released by calling `Object.free()`.
 
 ### Node Classes
 
 Subclasses of ``Node`` are a bit different.   They are not reference counted,
-and they are expected to be added to a ``Scene``.   When the scene is destroyed,
+and they are expected to be added to a `Scene`.   When the scene is destroyed,
 so are all the objects in it.   If you create ``Node`` objects that you do not
-add to a ``Scene``, you are responsible for releasing them, and you do so by
+add to a `Scene`, you are responsible for releasing them, and you do so by
 calling the ``Node/queueFree()`` method.   This is similar to how you would do
 it in Godot.
 
@@ -62,6 +62,6 @@ still have a Swift-level object that points to an object that has been released.
 
 If you keep a reference to these objects, you need to ensure that they remain
 valid when Godot calls you back, as the objects might have been freed behind
-your back - so you must call ``Object/isValid`` to ensure that the object
+your back - so you must call `Object.isValid` to ensure that the object
 remains valid.   
 
