@@ -2,6 +2,8 @@
 
 `godot` executable must be in PATH (needed by SwiftGodotTestRunner).
 
+For the Swift 6 ownership, signal, API coverage and editor checks, see [the Apple silicon verification guide](SWIFT6.md#verification-on-apple-silicon).
+
 ## Run tests that require embedding in a Godot instance
 
 ```bash

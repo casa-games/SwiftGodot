@@ -2,7 +2,7 @@
 
 This source fork starts at [SwiftGodot 4.8, commit 3a4b608](https://github.com/migueldeicaza/SwiftGodot/commit/3a4b608044504c86edf1e9d54441cbcd0f883d49). It retains the split SwiftGodot, SwiftGodotRuntime and GDExtension modules. The bundled extension API identifies Godot 4.8 stable, single precision.
 
-[The Cafecito Games Swift 6 migration](https://github.com/cafecito-games/SwiftGodot/commit/c12e61bd58b7f15bd462ad7966ddd7a3e85de788) informed generator serialization, Sendable option sets and the JSON coding key change. The newer upstream code has its own engine executor and wrapper ownership rules. Those stay in place here. See [LICENSE](LICENSE) for the upstream license.
+[The Cafecito Games Swift 6 migration](https://github.com/cafecito-games/SwiftGodot/commit/c12e61bd58b7f15bd462ad7966ddd7a3e85de788) informed generator serialization, Sendable option sets and the JSON coding key change. This fork extends the upstream executor and wrapper ownership rules for the 4.8 API. See [LICENSE](LICENSE) for the upstream license.
 
 ## Use the local source
 
@@ -19,33 +19,72 @@ For an application that directly calls Godot APIs, select the `SwiftGodot` produ
 - The build tool uses the main actor to serialize its mutable code-generation registries. The resulting engine bindings keep Godot's own `GodotMainActor`. It can run on a different thread from the Apple UI.
 - Call engine APIs from a Godot callback on the engine thread or schedule work with `Task { @GodotMainActor in ... }`. A `GodotTasks.run` body now executes on that actor. Move immutable values between execution contexts. Raw native arguments borrow the C call's address space for that call only.
 - A signal can arrive on a worker. The callback copies the argument wrappers into owned storage and transfers them once to the waiting task. Decoding runs there. The underlying object references and collection contents still belong to the engine. Use the engine actor when awaiting signals that carry them.
-- The C interface and function table are installed by the host at startup. Drain active callers before shutting down or replacing them. Some cached method handles are immutable process-lifetime C addresses. Use the upstream `with_multi_process` trait for hosts that replace engines.
+- The C interface and function table are installed by the host at startup. Drain active callers before shutting down or replacing them. Native method handles are valid only for the engine that supplied them.
 - The runtime keeps synchronous locks for native callbacks, object ownership and deferred releases. Do not call a client closure while holding a registry lock. The explicit annotations at the C interface and the locked storage deserve individual review when updating upstream.
 
-## Source changes to check when upgrading
+## Migration
 
-The unused public callback pointers and temporary property-list cache fields on `Wrapped` were removed. Property callbacks now return explicitly allocated buffers retained through the corresponding free operation. `RawArguments` no longer conforms to `Sendable`. The generated class name cache is immutable. The SwiftUI host can still install its `ExtensionInterface` through `setExtensionInterface`.
+The public callback pointers and temporary property-list cache fields on `Wrapped` were removed. Property callbacks retain allocated buffers through their corresponding free operations. `RawArguments` no longer conforms to `Sendable`. The SwiftUI host can still install its `ExtensionInterface` through `setExtensionInterface`.
+
+## Ownership and ABI
+
+The C interface is installed at startup. Keep all native calls inside its lifetime. A successful `object_get_class_name` lookup initializes **owned** storage. The runtime takes that value once and lets Swift release it. A pointer supplied by a virtual callback is **borrowed**. Copy the container before retaining it after the callback. Generated class names are computed to avoid retaining native names through engine shutdown.
+
+The Debug deferred-release check has a native object handle after its Swift wrapper has gone away. It reuses the generated `RefCounted` method binding. The ptrcall writes an eight-byte integer even though the public count fits in an `Int32`. Keep that native return slot at `Int64`.
+
+The default build targets one engine lifetime. `with_multi_process` changes handle caching. Loading and unloading an extension under a running engine does not establish that an embedded engine can be destroyed and recreated in the same process.
+
+## Signals and frames
+
+| Requirement | API and behavior |
+| --- | --- |
+| Finish before an engine-thread emitter returns | Use `try signal.connectImmediate { … }` on `GodotMainActor`. Retain the token and disconnect it. Worker emission into this listener traps. |
+| Receive one payload, including from a worker | Use `try await signal.emitted`. Decoding happens with the caller's isolation. Worker scheduling can put the continuation several frames later. |
+| Advance with the frame clock | Use `GodotFrames.next()`. Only explicit frame waits participate in the 5 ms scheduling allowance. A timeout logs a diagnostic and leaves late jobs for a later drain. |
+
+On macOS 15 and iOS 18 or later, the frame suspension uses a scoped task executor to resume through Godot’s queue even when Swift workers are occupied. The preference ends before application code resumes. Older systems retain the bounded scheduling fallback.
+
+During shutdown, the executor rejects new actor waits, cancels pending ones and allows up to 250 ms for outstanding continuations to arrive. Callers on other actors own their cancellation. See [concurrency](Sources/SwiftGodot/SwiftGodot.docc/Concurrency.md) and the [contention probe](Tests/SignalDelivery/README.md).
 
 ## API coverage
 
-Godot 4.8 declares one argument using the `typeddictionary::` spelling, `EditorContextMenuPlugin._get_menu_options` with a `StringName` key and a `Variant` value. The upstream generator skips this virtual editor callback and prints a diagnostic during generation. Swift's existing `TypedDictionary` collection is available. Calling through this particular callback still needs generator support and an editor test that exercises borrowed dictionary storage.
+Godot 4.8's `EditorContextMenuPlugin._get_menu_options` is available as `_getMenuOptions(data: TypedDictionary<StringName, Variant?>)`. The [editor fixture](Tests/EditorBindings/Probe.swift) reads two empty selections and a selected project root after the native calls return.
 
-## Verification
+The generator rejects unexpected argument types. Its explicit native-pointer exclusions are reviewed in [MethodGen.swift](Generator/Generator/MethodGen.swift). The independent coverage check compares 1,069 classes, 17,157 method bindings and 1,402 virtual dispatch paths against the pinned JSON, with 48 exclusions. These counts cover class methods. They do not certify every property type or native return convention.
 
-Run from this checkout with an Apple Swift 6.4.2 toolchain.
+## Verification on Apple silicon
+
+Use Swift 6.4.2 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
 
 ```sh
-swift build --target SwiftGodot
+set -eu
+swift build --product SwiftGodot
+swift build --product SwiftGodotRuntime
 swift test --no-parallel
-swift run SwiftGodotTestRunner  # with godot 4.8 on PATH
+swift run SwiftGodotTestRunner
+bin=$(swift build --show-bin-path)
+scripts/test-generator-coverage --generator "$bin/Generator" --plugin-outputs .build/plugins/outputs
+scripts/test-editor-bindings --bin-path "$bin"
+scripts/test-signal-delivery --bin-path "$bin" --output-dir .build/probes/signals --full
+scripts/test-native-ownership --bin-path "$bin" --output-dir .build/probes/default-debug --full
 ```
 
-The [engine test runner](TESTING.md) requires a matching Godot executable. Use a separate host test for iOS rendering, app lifecycle, signal delivery and touch. A source package build cannot validate those behaviors. For a new release, compare the checked-in Godot API with the target engine, audit generator output and rerun both the package and host tests.
+Repeat the ownership check in Release and with the optional trait. Each full run launches 35 processes including 222 extension reload cycles. Inspect `results.json` and the per-process logs. Omit `--full` for a quick check.
 
-### Local baseline on Apple silicon
+```sh
+set -eu
+check_runtime() {
+    label=$1
+    shift
+    swift build --product SwiftGodotRuntime "$@"
+    bin=$(swift build --show-bin-path "$@")
+    scripts/test-native-ownership --bin-path "$bin" --output-dir ".build/probes/$label" --full
+}
+check_runtime default-release -c release
+check_runtime trait-debug -c debug --traits with_multi_process --scratch-path .build/trait
+check_runtime trait-release -c release --traits with_multi_process --scratch-path .build/trait
+```
 
-The Swift 6.4.2 Debug build and 126 XCTest cases passed with zero compiler warnings. The Godot 4.8 stable headless extension passed 559 tests across 66 suites with no skips. The property list leak check verifies the custom callback and leaves no node in ObjectDB. Three bitfield tests exercise the 64-bit return slot with mouse buttons, keyboard modifiers and nested control layout flags.
+Use [the shared-runtime fixtures](Tests/RuntimeLifecycle/README.md) for two extensions sharing one runtime and the deliberately retained default resource. Keep this diagnostic fixture separate from the zero-leak ownership gate. Some [headless engine tests](TESTING.md) intentionally emit errors for invalid inputs. Check the failure count and verbose shutdown output separately.
 
-Concurrent builds can delay signal delivery. Under load, `GodotMainActorTests.testSignalResumesLandInTheSameDrain` intermittently missed its frame when the executor logged its 5 ms timeout. The executor allows late arrivals to run later in the frame or on the next frame. Run this check separately from compilation and preserve timeout logs for investigation.
-
-Several tests deliberately exercise invalid input and print engine errors. Verbose shutdown also reported 67 unclaimed StringNames, including the four additional class names exercised by the bitfield tests. Before supporting multiple engine lifetimes in one process, trace those references through teardown and verify repeated startup separately.
+Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh source` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.2 optimizer path that the simulator Debug build misses.
