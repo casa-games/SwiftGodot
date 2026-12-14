@@ -112,7 +112,12 @@ def run_scenario(args, scenario, binaries):
             command += ["--editor", "--import"]
         else:
             command += ["--script", "res://check.gd"]
-        environment = os.environ.copy()
+        # Isolate editor preferences and import caches from the user's profile.
+        home = Path(temporary) / "home"
+        home.mkdir()
+        environment = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+            environment[key] = str(home / key)
         # Use the copied libraries when a loader uses a search path.
         for key in ("DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "PATH"):
             environment[key] = str(project / "bin") + os.pathsep + environment.get(key, "")
