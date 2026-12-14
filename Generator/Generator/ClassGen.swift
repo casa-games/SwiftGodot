@@ -646,24 +646,17 @@ func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) {
             // handle. Resolve the current binding on every access, even when the
             // engine has only one instance and the native singleton remains alive.
             p.staticProperty(visibility: "public", isStored: false, name: "shared", type: cdef.name) {
-                // Copy the class name's content into a local first. Taking the
-                // `withUnsafePointer` exclusive access directly on the static
-                // `godotClassName` conflicts with the read of that same static
-                // performed while binding the singleton's Swift object inside
-                // the closure (a Swift exclusivity violation).
-                p ("var content = \(cdef.name).godotClassName.content")
-                p ("return withUnsafePointer(to: &content)", arg: " ptr in") {
+                // Keep the owner alive while Godot borrows its StringName storage.
+                p ("let name = \(cdef.name).godotClassName")
+                p ("return withUnsafePointer(to: &name.content)", arg: " ptr in") {
                     p ("getOrInitSwiftObject(nativeHandle: gi.global_get_singleton(ptr)!, ownership: .borrowed)!")
                 }
             }
         }
 
-        if noStaticCaches {
-            p ("override open class var godotClassName: StringName { \"\(cdef.name)\" }")
-        } else {
-            p ("private nonisolated(unsafe) static let className = StringName(\"\(cdef.name)\")")
-            p ("override open class var godotClassName: StringName { className }")
-        }
+        // A class name owns an interned reference in the current engine instance.
+        // Its lifetime must end even if this library remains loaded after shutdown.
+        p ("override open class var godotClassName: StringName { \"\(cdef.name)\" }")
 
         if cdef.name == "RefCounted" {
             p("""
