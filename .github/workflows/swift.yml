@@ -2,7 +2,7 @@ name: Apple bindings
 on:
   pull_request:
   push:
-    branches: [main, codex/swift6]
+    branches: [main, codex/swift6, codex/source-preview]
   workflow_dispatch:
 
 permissions:
@@ -18,6 +18,16 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      - name: Report the Apple runner and selected toolchain
+        run: |
+          printf 'Runner image %s (%s)\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
