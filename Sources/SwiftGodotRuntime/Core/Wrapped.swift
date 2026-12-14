@@ -366,13 +366,8 @@ open class Wrapped: Equatable, Identifiable, Hashable {
 
     /// Returns the Godot's class name as a `StringName`, returns the empty string on error
     public var godotClassName: StringName {
-        var sc: StringName.ContentType = StringName.zero
-        
-        if gi.object_get_class_name (handle, extensionInterface.getLibrary(), &sc) != 0 {
-            let sn = StringName(takingOver: sc)
-            return sn
-        }
-        return ""
+        guard let handle else { return "" }
+        return nativeClassName(handle) ?? ""
     }
 
     /// This method is posted by Godot, you can override this method and
@@ -1086,11 +1081,18 @@ func setCanDeferRelease(_ allowed: Bool) {
     #endif
 }
 
-private func objectClassName(_ handle: GodotNativeObjectPointer) -> String {
-    var sc: StringName.ContentType = StringName.zero
-    if gi.object_get_class_name(handle, extensionInterface.getLibrary(), &sc) != 0 {
-        return String(StringName(content: sc))
+// object_get_class_name constructs a new StringName on success. In contrast,
+// arguments to virtual callbacks are borrowed and must be copied before escape.
+private func nativeClassName(_ handle: GodotNativeObjectPointer) -> StringName? {
+    var storage = StringName.zero
+    guard gi.object_get_class_name(handle, extensionInterface.getLibrary(), &storage) != 0 else {
+        return nil
     }
+    return StringName(takingOver: storage)
+}
+
+private func objectClassName(_ handle: GodotNativeObjectPointer) -> String {
+    if let name = nativeClassName(handle) { return String(name) }
     let result = GString()
     gi.object_method_bind_ptrcall(Object.method_get_class, handle, nil, &result.content)
     return result.description
@@ -1398,17 +1400,7 @@ public func getOrInitSwiftObject<T: Object>(nativeHandle: GodotNativeObjectPoint
 }
 
 func createSwiftObject<T: Object>(nativeHandle: GodotNativeObjectPointer) -> T? {
-    var className: String = ""
-    var sc: StringName.ContentType = StringName.zero
-    if gi.object_get_class_name(nativeHandle, extensionInterface.getLibrary(), &sc) != 0 {
-        let sn = StringName(content: sc)
-        className = String(sn)
-    } else {
-        var result = GString()
-        gi.object_method_bind_ptrcall(Object.method_get_class, nativeHandle, nil, &result.content)
-        className = result.description
-    }
-
+    let className = objectClassName(nativeHandle)
     if let type = typeOfClassOrNearestKnownParent(named: className) {
         let created = type.init(InitContext(handle: nativeHandle, origin: .godot))
         return created as? T
@@ -1438,16 +1430,7 @@ public func getOrInitSwiftObject<T: Object>(nativeHandle: GodotNativeObjectPoint
         return object as? T
     }
     
-    var className: String = ""
-    var sc: StringName.ContentType = StringName.zero
-    if gi.object_get_class_name (nativeHandle, extensionInterface.getLibrary(), &sc) != 0 {
-        let sn = StringName(content: sc)
-        className = String(sn)
-    } else {        
-        let _result: GString = GString ()
-        gi.object_method_bind_ptrcall (Object.method_get_class, nativeHandle, nil, &_result.content)
-        className = _result.description
-    }
+    let className = objectClassName(nativeHandle)
     // Find the most derived Swift wrapper for `className`.
     // This checks registered user types, generated classes, and ClassDB parents.
     if let ctor = typeOfClassOrNearestKnownParent(named: className) {
@@ -1799,29 +1782,19 @@ func getRevertFunc(ptr: UnsafeMutableRawPointer?, namePtr: UnsafeRawPointer?, re
 func bindingReference(_ token: UnsafeMutableRawPointer?, _ binding: UnsafeMutableRawPointer?, _ reference: UInt8) -> UInt8 {
     guard let binding else { return 0 }
     let ref = Unmanaged<WrappedReference>.fromOpaque(binding).takeUnretainedValue()
-    weak var refCounted = ref.value as? RefCounted
-
-    guard let rc = refCounted?.getReferenceCount() else {
-        // unreference() was called by Wrapped.deinit, so we allow the object to be destroyed.
+    // Keep the wrapper valid while changing how its binding holds it.
+    guard let object = ref.value as? RefCounted, object.handle != nil else {
+        // A wrapper that is already deinitializing must not prevent destruction.
         return 1
     }
-    
-    if reference != 0 {
-        // In addition to a reference by SwiftGodot, Godot also retained a reference.
-        if rc == 2 {
-            if let refCounted, refCounted.handle != nil {
-                ref.strongify()
-            }
-        }
-    } else {
-        // Only SwiftGodot holds a reference, so we make the Wrapped's deinit available.
-        if rc == 1 {
-            if let refCounted, refCounted.handle != nil {
-                ref.weakify()
-            }
-        }
+
+    let count = object.getReferenceCount()
+    if reference != 0 && count == 2 {
+        ref.strongify()
+    } else if reference == 0 && count == 1 {
+        ref.weakify()
     }
-    
+
     // As long as the Wrapped's deinit is not called, we do not allow the object to be destroyed.
     return 0
 }
