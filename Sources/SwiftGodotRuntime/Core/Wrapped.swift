@@ -1335,12 +1335,18 @@ public func isFrameworkWrapper(_ type: Wrapped.Type) -> Bool {
     String(describing: type) == type.godotClassName.description
 }
 
-private func isNativeRefCounted(_ nativeHandle: GodotNativeObjectPointer) -> Bool {
-    var refCountedClass = RefCounted.godotClassName.content
-    guard let classTag = gi.classdb_get_class_tag(&refCountedClass) else {
-        return false
-    }
-    return gi.object_cast_to(nativeHandle, classTag) != nil
+private func matchesClassTag(_ handle: GodotNativeObjectPointer, _ type: Wrapped.Type) -> Bool {
+    // Retain the owner of the borrowed content for the entire tag lookup.
+    let name = type.godotClassName
+    guard let tag = gi.classdb_get_class_tag(&name.content) else { return false }
+    return gi.object_cast_to(handle, tag) != nil
+}
+
+private func matchesFrameworkType(_ type: Object.Type, className: String, handle: GodotNativeObjectPointer) -> Bool {
+    guard isFrameworkWrapper(type) else { return false }
+    let native = StringName(className)
+    return ClassDB.isParentClass(native, inherits: type.godotClassName)
+        || (!ClassDB.classExists(class: native) && matchesClassTag(handle, type))
 }
 
 private func releaseUnadoptedReturn<T: Object>(
@@ -1353,7 +1359,7 @@ private func releaseUnadoptedReturn<T: Object>(
         return
     }
     print("SwiftGodot: cannot wrap native class '\(className)' as \(requestedType)")
-    if requestedType is RefCounted.Type, isNativeRefCounted(nativeHandle) {
+    if requestedType is RefCounted.Type, matchesClassTag(nativeHandle, RefCounted.self) {
         var shouldDestroy = false
         gi.object_method_bind_ptrcall(RefCounted.method_unreference, nativeHandle, nil, &shouldDestroy)
         if shouldDestroy {
@@ -1380,16 +1386,14 @@ public func getOrInitSwiftObject<T: Object>(nativeHandle: GodotNativeObjectPoint
     hasInstanceBinding?.items.append(true)
 
     var callbacks = Wrapped.bindingCallback
-    guard let binding = gi.object_get_instance_binding(nativeHandle, extensionInterface.getLibrary(), &callbacks) else {
-        return nil
-    }
-
-    let reference = Unmanaged<WrappedReference>.fromOpaque(binding).takeUnretainedValue()
-    let object = reference.value
-
+    let binding = gi.object_get_instance_binding(nativeHandle, extensionInterface.getLibrary(), &callbacks)
+    // A failed lookup must pop its frame too. Binding creation can recurse.
     guard let exists = hasInstanceBinding?.items.popLast() else {
         fatalError("Corrupt has_instance_binding.")
     }
+    guard let binding else { return nil }
+    let reference = Unmanaged<WrappedReference>.fromOpaque(binding).takeUnretainedValue()
+    let object = reference.value
     handleReturnedObject(staticType: T.self, object: object, ownership: ownership, isExistingWrapper: exists)
 
     if let refCounted = object as? RefCounted, refCounted.getReferenceCount() <= 1 {
@@ -1406,18 +1410,8 @@ func createSwiftObject<T: Object>(nativeHandle: GodotNativeObjectPointer) -> T? 
         return created as? T
     }
 
-    if isFrameworkWrapper(T.self) {
-        let nativeClass = StringName(className)
-        if ClassDB.isParentClass(nativeClass, inherits: T.godotClassName) {
-            return T(InitContext(handle: nativeHandle, origin: .godot))
-        }
-        if !ClassDB.classExists(class: nativeClass) {
-            var requestedClass = T.godotClassName.content
-            if let classTag = gi.classdb_get_class_tag(&requestedClass),
-               gi.object_cast_to(nativeHandle, classTag) != nil {
-                return T(InitContext(handle: nativeHandle, origin: .godot))
-            }
-        }
+    if matchesFrameworkType(T.self, className: className, handle: nativeHandle) {
+        return T(InitContext(handle: nativeHandle, origin: .godot))
     }
 
     print("Object of class \(className) could not be created")
@@ -1463,21 +1457,10 @@ public func getOrInitSwiftObject<T: Object>(nativeHandle: GodotNativeObjectPoint
 
     // Fallback when ClassDB has no known Swift ancestor for `className`.
     // Wrap as `T` only when `T` is a framework class matching the native object.
-    if isFrameworkWrapper(T.self) {
-        let nativeClass = StringName(className)
-        var matches = ClassDB.isParentClass(nativeClass, inherits: T.godotClassName)
-        if !matches, !ClassDB.classExists(class: nativeClass) {
-            var requestedClass = T.godotClassName.content
-            if let classTag = gi.classdb_get_class_tag(&requestedClass),
-               gi.object_cast_to(nativeHandle, classTag) != nil {
-                matches = true
-            }
-        }
-        if matches {
-            let result = T(InitContext(handle: nativeHandle, origin: .godot))
-            handleReturnedObject(staticType: T.self, object: result, ownership: ownership, isExistingWrapper: false)
-            return result
-        }
+    if matchesFrameworkType(T.self, className: className, handle: nativeHandle) {
+        let result = T(InitContext(handle: nativeHandle, origin: .godot))
+        handleReturnedObject(staticType: T.self, object: result, ownership: ownership, isExistingWrapper: false)
+        return result
     }
 
     releaseUnadoptedReturn(
