@@ -10,7 +10,7 @@ let fixtureNames = [
 
 let package = Package(
     name: "RuntimeLifecycle",
-    platforms: [.macOS("27.2.1")],
+    platforms: [.macOS("27.2")],
     products: fixtureNames.map {
         .library(name: $0, type: .dynamic, targets: [$0])
     },

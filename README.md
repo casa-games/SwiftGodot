@@ -11,7 +11,7 @@ actor isolation, API changes and verification, see [Swift 6 integration](SWIFT6.
 </div>
 <br>
 
-[Swift Package Manager](Package.swift) · macOS 27.2.1 · iOS 27.2 · [MIT license](LICENSE)
+[Swift Package Manager](Package.swift) · macOS 27.2+ · iOS 27.2 · [MIT license](LICENSE)
 
 SwiftGodot provides Swift language bindings for the Godot 4.8 game
 engine using the [GDExtension](https://docs.godotengine.org/en/stable/tutorials/scripting/gdextension/what_is_gdextension.html) system.
@@ -66,7 +66,7 @@ rationale](https://github.com/migueldeicaza/SwiftGodot/discussions/741).
 
 # Supported platforms
 
-The maintained development host is an Apple silicon Mac running macOS 27.2.1 with Xcode 27.2 and Apple Swift 6.4.2. Use the local SwiftGodot product for iOS 27.2. The package builds its generator, macros, bindings and runtime from source.
+The maintained development host is an Apple silicon Mac running macOS 27.2 or later with Xcode 27.2 and Apple Swift 6.4.2. Use the local SwiftGodot product for iOS 27.2. The package builds its generator, macros, bindings and runtime from source.
 
 Open Package.swift in Xcode. Edit the generator under Generator/Generator. Run `make verify` with the official editor on PATH and `make build-docs` for the separate DocC dependency graph. [Testing guide](TESTING.md)
 
@@ -98,7 +98,7 @@ import PackageDescription
 
 let package = Package(
     name: "MyFirstGame",
-    platforms: [.macOS("27.2.1"), .iOS("27.2")],
+    platforms: [.macOS("27.2"), .iOS("27.2")],
     products: [
         .library(name: "MyFirstGame", type: .dynamic, targets: ["MyFirstGame"]),
     ],
@@ -173,7 +173,7 @@ Also, you can use `EntryPointGeneratorPlugin` that will scan the target source f
 ```swift
 let package = Package(
     name: "MyFirstGame",
-    platforms: [.macOS("27.2.1"), .iOS("27.2")],
+    platforms: [.macOS("27.2"), .iOS("27.2")],
     products: [
         .library(name: "MyFirstGame", type: .dynamic, targets: ["MyFirstGame"]),
     ],

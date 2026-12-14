@@ -386,7 +386,7 @@ var targets: [Target] = [
 let package = Package(
     name: swiftGodotPackageName,
     platforms: [
-        .macOS("27.2.1"),
+        .macOS("27.2"),
         .iOS("27.2"),
         .visionOS("27.2")
     ],

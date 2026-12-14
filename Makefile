@@ -5,7 +5,7 @@ export PATH := $(CURDIR)/.build/tools:$(PATH)
 .PHONY: toolchain verify build-docs preview-docs
 
 toolchain:
-	@test "$$(uname -m)" = arm64 && test "$$(sw_vers -productVersion)" = 27.2.1 || { echo "Requires a macOS 27.2.1 Apple silicon host"; exit 1; }
+	@python3 -IB scripts/check_host.py
 	@xcodebuild -version | grep -Fx "Xcode 27.2"
 	@swift --version | grep -F "Apple Swift version 6.4.2 "
 	@test "$$(xcrun --sdk macosx --show-sdk-version)" = 27.2
