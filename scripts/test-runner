@@ -35,6 +35,11 @@ def fake_godot():
 
     if mode == "missing":
         return
+    if mode == "malformed":
+        path.write_text("{")
+        return
+    if mode == "test-signal":
+        os.kill(os.getpid(), signal.SIGTERM)
     if mode == "timeout":
         print("GodotMainActor: shutdown timed out with 1 pending signal waits")
     if mode == "leak":
@@ -46,13 +51,15 @@ def fake_godot():
     if mode == "valid":
         print("ERROR: marshaling probe 0")
 
-    test = dict(name="test", status="failed" if mode == "failed" else "passed", duration=0)
+    test = dict(name="test", status=mode if mode in {"failed", "skipped"} else "passed", duration=0)
     tests = [] if mode == "empty" else [test, test] if mode == "duplicate" else [test]
     count = len(tests)
     summary = dict(total=count, passed=count, failed=0, skipped=0)
     if mode == "mismatch":
         summary["total"] = 2
     if mode != "incomplete":
+        print(f"Tests completed: {count} passed, 0 failed, 0 skipped")
+    if mode == "repeated":
         print(f"Tests completed: {count} passed, 0 failed, 0 skipped")
     path.write_text(json.dumps(dict(version="1.0", timestamp="2026-12-13T12:00:00Z", duration=0,
                                     summary=summary, suites=[dict(name="Suite", tests=tests)])))
@@ -70,7 +77,8 @@ def main():
     tests = {"missing": "Missing test results", "timeout": "test diagnostic", "leak": "test diagnostic",
              "shutdown": "exit 2", "diagnostic": "test diagnostic", "excess": "test diagnostic",
              "empty": "Empty", "failed": "inconsistent", "mismatch": "inconsistent", "duplicate": "Duplicate",
-             "incomplete": "completion marker", "valid": "Verified 1 tests"}
+             "malformed": "dataCorrupted", "test-signal": "signal", "skipped": "inconsistent",
+             "incomplete": "completion marker", "repeated": "completion marker", "valid": "Verified 1 tests"}
     with tempfile.TemporaryDirectory() as scratch:
         project = Path(scratch)
         for library in ("SwiftGodotTestExtension", "SwiftGodot", "SwiftGodotRuntime"):
