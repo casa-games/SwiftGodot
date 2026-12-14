@@ -6,8 +6,7 @@
 //  `SignalWithArguments.emitted` and the untyped `Signal.emitted`.
 //
 
-/// Failures that can interrupt awaiting ``SignalWithArguments/emitted`` or
-/// ``Signal/emitted``.
+/// Connection and decoding failures from immediate listeners and signal waits.
 public enum SignalAwaitError: Error, CustomStringConvertible {
     /// The object that declares the signal is gone: either it was already gone when the
     /// await began, or it was destroyed before the signal fired.
@@ -83,22 +82,6 @@ final class OneShotAwaiter<Payload>: @unchecked Sendable {
     private var isSettled = false
     private var cancelledBeforeStart = false
 
-    /// Whether the awaiting task continues on `GodotMainActor`.  Its resume is then announced
-    /// to the actor's executor, so a frame's drain runs the task rather than finishing
-    /// while it is still on its way.
-    private let resumesOnGodotMainActor: Bool
-
-    init(resumesOnGodotMainActor: Bool = false) {
-        self.resumesOnGodotMainActor = resumesOnGodotMainActor
-    }
-
-    /// Called right before every resume, of which there is exactly one.
-    private func willResume() {
-        if resumesOnGodotMainActor {
-            GodotMainActorHooks.willResume()
-        }
-    }
-
     /// Installs the continuation.
     ///
     /// Returns `false` when cancellation arrived before the operation body ran, in which
@@ -113,7 +96,6 @@ final class OneShotAwaiter<Payload>: @unchecked Sendable {
         }
 
         if alreadyCancelled {
-            willResume()
             c.resume(throwing: CancellationError())
             return false
         }
@@ -160,10 +142,7 @@ final class OneShotAwaiter<Payload>: @unchecked Sendable {
             continuation = nil
             return c
         }
-        if let c {
-            willResume()
-            c.resume(throwing: CancellationError())
-        }
+        c?.resume(throwing: CancellationError())
     }
 
     private func takeContinuation() -> CheckedContinuation<Payload, any Error>? {
@@ -172,9 +151,6 @@ final class OneShotAwaiter<Payload>: @unchecked Sendable {
             isSettled = true
             let c = continuation
             continuation = nil
-            return c
-        }.map { c in
-            willResume()
             return c
         }
     }
@@ -196,19 +172,15 @@ nonisolated(nonsending) func awaitOneShotSignal<Payload>(
     connect: (Callable) throws -> Void,
     disconnect: (Callable) -> Void
 ) async throws -> Payload {
-    let callerIsolation: (any Actor)? = #isolation
-    let resumesOnGodotMainActor: Bool
-    if let callerIsolation {
-        resumesOnGodotMainActor = callerIsolation === GodotMainActor.shared
-    } else {
-        resumesOnGodotMainActor = false
+    // A signal can come from a worker. Its continuation may cross the Swift
+    // pool on the way back. Track its lifetime for shutdown only. An ordinary
+    // frame must never wait for a signal continuation to reach the actor.
+    let awaiter = OneShotAwaiter<[Variant?]>()
+    let executor = #isolation === GodotMainActor.shared ? GodotMainActorExecutor.shared : nil
+    if let executor, !executor.trackSignalWait(awaiter) {
+        throw CancellationError()
     }
-    let awaiter = OneShotAwaiter<[Variant?]>(resumesOnGodotMainActor: resumesOnGodotMainActor)
-    defer {
-        if resumesOnGodotMainActor {
-            GodotMainActorHooks.arrived()
-        }
-    }
+    defer { executor?.finishSignalWait(awaiter) }
 
     do {
         let values: [Variant?] = try await withTaskCancellationHandler {

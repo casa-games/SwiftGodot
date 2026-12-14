@@ -18,8 +18,8 @@ import GDExtension
 ///
 /// Its jobs run at the start of each frame, from `SceneTree`'s `process_frame` signal,
 /// before any node's `_process`.  On Godot 4.5 and later they also run once more after
-/// every `_process`, from the main loop's frame callback. A task resumed during
-/// processing continues before the frame is drawn.  No setup is required, on Godot 4.5
+/// every `_process`, from the main loop's frame callback. Async signals can
+/// reach the executor on a later frame. No setup is required, on Godot 4.5
 /// and later the main loop's startup callback starts the executor, and on earlier versions
 /// the first job queued does.
 ///
@@ -94,16 +94,15 @@ public enum GodotMainActorHooks {
         GodotMainActorExecutor.shared.setHooks(frameStarted: frameStarted, shuttingDown: shuttingDown)
     }
 
-    /// Records a continuation about to be resumed whose task will continue on
-    /// `GodotMainActor`.  The frame's drain waits for it to arrive, rather than letting it slip
-    /// to the next frame.  Balance with ``arrived()`` once the task runs.
-    public static func willResume() {
-        GodotMainActorExecutor.shared.willResume()
+    /// Only explicit frame waits participate in the frame-start barrier.
+    /// Pair with ``frameWaitArrived()`` once the task runs on GodotMainActor.
+    public static func willResumeFrameWait() {
+        GodotMainActorExecutor.shared.willResumeFrameWait()
     }
 
     /// Called by the resumed task once it runs on `GodotMainActor` again.
-    public static func arrived() {
-        GodotMainActorExecutor.shared.arrived()
+    public static func frameWaitArrived() {
+        GodotMainActorExecutor.shared.frameWaitArrived()
     }
 }
 
@@ -114,7 +113,7 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
     /// How long a drain waits for resumed tasks still on their way to this executor.  They
     /// normally arrive within a fraction of a millisecond. A longer delay means the global
     /// executor's threads are all busy, and waiting for them would only stall the frame.
-    static let arrivalTimeout: TimeInterval = 0.005
+    static let frameWaitTimeout: TimeInterval = 0.005
 
     private enum PumpState {
         /// No pump; the next job requests one.
@@ -131,7 +130,11 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
     /// Guards every property below, and wakes a drain waiting for jobs to arrive.
     private let condition = NSCondition()
     private var jobs: [UnownedJob] = []
-    private var inFlight = 0
+    private var frameWaitsInFlight = 0
+    // Only shutdown cancels these waits or waits for disconnection. The
+    // registry holds no strong reference to any signal emitter.
+    private var signalWaits: [ObjectIdentifier: OneShotAwaiter<[Variant?]>] = [:]
+    private var shuttingDown = false
     private var pumpState = PumpState.none
     private var isDraining = false
     /// Set when a drain gave up waiting for arrivals, and cleared once every one of them
@@ -264,16 +267,33 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
         }
     }
 
-    /// Cancels and runs down what is left while the engine is still fully up, so no task is
-    /// left suspended on, or resumed into, a dying engine.
+    func trackSignalWait(_ waiter: OneShotAwaiter<[Variant?]>) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !shuttingDown else { return false }
+        signalWaits[ObjectIdentifier(waiter)] = waiter
+        return true
+    }
+
+    func finishSignalWait(_ waiter: OneShotAwaiter<[Variant?]>) {
+        condition.lock()
+        signalWaits.removeValue(forKey: ObjectIdentifier(waiter))
+        condition.signal()
+        condition.unlock()
+    }
+
+    /// Stop admission before cancelling so cleanup cannot park a second
+    /// signal wait on a tree about to disappear. Never cancel under the lock.
     func shutDown() {
         condition.lock()
-        let wasShutDown = pumpState == .shutDown
+        guard !shuttingDown else { condition.unlock(); return }
+        shuttingDown = true
         let hook = shuttingDownHook
+        let pending = Array(signalWaits.values)
         condition.unlock()
-        guard !wasShutDown else { return }
 
         hook?()
+        for waiter in pending { waiter.cancel() }
         drain()
         uninstallPump()
         condition.lock()
@@ -298,29 +318,22 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
 
     // MARK: Draining
 
-    func willResume() {
+    func willResumeFrameWait() {
         condition.lock()
-        inFlight += 1
+        frameWaitsInFlight += 1
         condition.unlock()
     }
 
-    func arrived() {
+    func frameWaitArrived() {
         condition.lock()
-        inFlight -= 1
+        frameWaitsInFlight -= 1
         condition.signal()
         condition.unlock()
     }
 
-    /// Runs queued jobs, including any they queue in turn, until there are none left and no
-    /// resumed task is still on its way here.
-    ///
-    /// A resumed continuation does not always come straight to this executor. The runtime
-    /// can run it on the global executor first, which then switches to this one from a
-    /// worker thread, usually within microseconds.  Finishing the drain before it arrives
-    /// would run the task a frame late, after nodes have processed, so the drain waits for
-    /// the resumes it was told about (``GodotMainActorHooks/willResume()``), up to
-    /// ``arrivalTimeout``.  The runtime resumes continuations on the global executor.  
-    /// Tasks that arrive later still run in the drain after `_process`, or in the next frame's.
+    /// Drain jobs already submitted. Only a frame-clock continuation can
+    /// hold a live frame open. Signal waits participate exclusively in the
+    /// final drain, while Godot can still disconnect cancelled listeners.
     func drain() {
         condition.lock()
         guard !isDraining, pumpState != .shutDown else {
@@ -331,20 +344,28 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
         var deadline: Date? = nil
         while true {
             if jobs.isEmpty {
-                if inFlight == 0 {
+                if frameWaitsInFlight == 0 && (!shuttingDown || signalWaits.isEmpty) {
                     arrivalsAreLate = false
                     break
                 }
-                if arrivalsAreLate {
+                if arrivalsAreLate && !shuttingDown {
                     break
                 }
-                let waitUntil = deadline ?? Date(timeIntervalSinceNow: Self.arrivalTimeout)
+                // Teardown runs once, outside the frame budget. Bound it even
+                // if an application has blocked every cooperative worker.
+                let waitUntil = deadline ?? Date(timeIntervalSinceNow: shuttingDown ? 0.25 : Self.frameWaitTimeout)
                 deadline = waitUntil
                 if !condition.wait(until: waitUntil) && jobs.isEmpty {
+                    let report = shuttingDown || !reportedLateArrivals
                     arrivalsAreLate = true
-                    if !reportedLateArrivals {
-                        reportedLateArrivals = true
-                        GD.printErr("GodotMainActor: resumed tasks did not arrive within \(Int(Self.arrivalTimeout * 1000)) ms, as the thread pool is busy; they run later in the frame or in the next one (reported once)")
+                    reportedLateArrivals = true
+                    let message = shuttingDown
+                        ? "GodotMainActor: shutdown timed out with \(signalWaits.count) pending signal waits and \(frameWaitsInFlight) frame waits"
+                        : "GodotMainActor: frame waits exceeded \(Int(Self.frameWaitTimeout * 1000)) ms. Late jobs will run on a later drain."
+                    if report {
+                        condition.unlock()
+                        GD.printErr(message)
+                        condition.lock()
                     }
                     break
                 }

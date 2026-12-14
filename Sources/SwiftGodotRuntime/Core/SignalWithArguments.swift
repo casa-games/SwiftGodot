@@ -65,6 +65,26 @@ public struct SignalWithArguments<each T: _GodotBridgeable> {
         return callable
     }
 
+    /// Observe an engine-thread signal synchronously, in its emission phase.
+    /// The handler runs before `emit` returns, so keep it short and reentrant.
+    /// Only use this for signals known to fire on Godot's main thread. An
+    /// off-thread emission traps. Use ``emitted`` for a worker-originated signal.
+    /// Keep the token to remove the listener with ``disconnect(_:)``.
+    @GodotMainActor
+    public func connectImmediate(
+        _ callback: @escaping @GodotMainActor (repeat each T) -> Void
+    ) throws(SignalAwaitError) -> Callable {
+        guard let target, target.isValid else { throw .targetUnavailable }
+        let callable = Callable { (args: repeat each T) in
+            GodotMainActor.assumeIsolated {
+                callback(repeat each args)
+            }
+        }
+        let result = target.connect(signal: signalName, callable: callable)
+        guard result == .ok else { throw .connectionFailed(result) }
+        return callable
+    }
+
     /// Disconnects a signal that was previously connected, the return value from calling
     /// ``connect(flags:_:)``
     public func disconnect(_ token: Callable) {
@@ -100,7 +120,8 @@ public struct SignalWithArguments<each T: _GodotBridgeable> {
         return GodotError(rawValue: Int64(errorCode))!
     }
 
-    /// Await this property to wait for the signal to be emitted once.
+    /// Wait for one emission on the caller's actor. Resumption has no frame
+    /// deadline. Use ``connectImmediate(_:)`` for synchronous engine-thread work.
     ///
     /// The value is the signal's payload: `()` for a ``SimpleSignal``, the argument itself
     /// for a signal with one argument, and a tuple otherwise.

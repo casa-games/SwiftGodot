@@ -81,7 +81,7 @@ final class FrameClock: @unchecked Sendable {
     }
 
     private func resume(_ waiter: Waiter, throwing error: (any Error)? = nil) {
-        GodotMainActorHooks.willResume()
+        GodotMainActorHooks.willResumeFrameWait()
         if let error {
             waiter.continuation.resume(throwing: error)
         } else {
@@ -214,15 +214,15 @@ public struct GodotFrames: Sendable {
                     let waiter = FrameClock.Waiter(owner: owner, taskToken: taskToken, continuation: continuation)
                     if !FrameClock.shared.add(waiter) {
                         // Maintain balance just like a frame resume would even though we're shutting down.
-                        GodotMainActorHooks.willResume()
+                        GodotMainActorHooks.willResumeFrameWait()
                         continuation.resume(throwing: CancellationError())
                     }
                 }
             } catch {
-                GodotMainActorHooks.arrived()
+                GodotMainActorHooks.frameWaitArrived()
                 throw error
             }
-            GodotMainActorHooks.arrived()
+            GodotMainActorHooks.frameWaitArrived()
             // Cancelled before the task ran, but after this frame's tick
             try Task.checkCancellation()
             // Tasks resumed in one frame arrive in no particular order, and one that ran
