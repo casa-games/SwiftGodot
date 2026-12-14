@@ -5,6 +5,9 @@ var menu = ClassDB.instantiate("SwiftContextMenuProbe")
 
 func _enter_tree() -> void:
     add_context_menu_plugin(EditorContextMenuPlugin.CONTEXT_SLOT_FILESYSTEM, menu)
+    # The editor starts its first project scan after initializing plugins.
+    # Wait for the dock to have a real selection, even on a busy build host.
+    await EditorInterface.get_resource_filesystem().filesystem_changed
     _run.call_deferred()
 
 func _exit_tree() -> void:
@@ -18,7 +21,7 @@ func _dismiss(dock: Control) -> void:
     await get_tree().process_frame
 
 func _run() -> void:
-    for i in 8:
+    while EditorInterface.get_resource_filesystem().is_scanning():
         await get_tree().process_frame
     var dock := EditorInterface.get_file_system_dock()
     # Drive the editor's own menu builder, never invoke the Swift override directly.
@@ -37,4 +40,5 @@ func _run() -> void:
                     await _dismiss(dock)
                     if menu.validate():
                         print("SWIFT_EDITOR_CALLBACKS_OK")
+                    get_tree().quit()
                     return

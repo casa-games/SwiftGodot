@@ -36,7 +36,7 @@ def main():
             "-o", project / "libProbe.dylib",
         ], check=True)
         result = subprocess.run(
-            [args.godot, "--headless", "--editor", "--path", project, "--quit-after", "55"],
+            [args.godot, "--headless", "--editor", "--path", project],
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90
         )
