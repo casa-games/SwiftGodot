@@ -62,7 +62,12 @@ final class TaskRecorder {
     func startAwaitingRename(of other: Node) {
         tasks.run("signal") { frames in
             self.events.append("signal started")
-            try await frames.wait(for: other.renamed)
+            do {
+                try await frames.wait(for: other.renamed)
+            } catch let cancellation as CancellationError {
+                self.events.append("signal cancelled")
+                throw cancellation
+            }
             self.events.append("signal done")
         }
     }
@@ -258,10 +263,15 @@ final class GodotTasksTests: Sendable {
         owner.queueFree()
         try await waitFrames(1)
         assertFalse(recorder.tasks.isRunning("signal"), "freeing the owner cancelled the task")
+        // Removing the task is immediate. The cancelled wait disconnects on
+        // the caller's actor before it throws, which can be a later frame.
+        try await waitUntil("the signal wait to throw cancellation") {
+            recorder.events.last == "signal cancelled"
+        }
         assertEqual(other.getSignalConnectionList(signal: "renamed").count, 0, "the cancelled await disconnected")
         other.renamed.emit()
         try await waitFrames(2)
-        assertEqual(recorder.events, ["signal started"], "the rest of the task didn't run")
+        assertEqual(recorder.events, ["signal started", "signal cancelled"], "the rest of the task didn't run")
         other.queueFree()
     }
 
