@@ -39,6 +39,7 @@ public struct NativeHandleDiscardingMacro: MemberMacro {
 
     public static func expansion(of node: AttributeSyntax,
                                  providingMembersOf declaration: some DeclGroupSyntax,
+                                 conformingTo protocols: [TypeSyntax],
                                  in context: some MacroExpansionContext) throws -> [DeclSyntax] {
             guard declaration.as(ClassDeclSyntax.self) != nil else {
                 let classError = Diagnostic(node: declaration.root, message: ProviderDiagnostic.notAClass)

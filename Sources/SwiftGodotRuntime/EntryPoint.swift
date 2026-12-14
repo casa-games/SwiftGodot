@@ -180,7 +180,9 @@ class LibGodotExtensionInterface: ExtensionInterface {
 }
 
 /// The pointer to the Godot Extension Interface
-public internal(set) var extensionInterface: ExtensionInterface!
+/// The host installs this C ABI context during engine startup. Like gi it
+/// must remain valid until every client has stopped using Godot.
+public internal(set) nonisolated(unsafe) var extensionInterface: ExtensionInterface!
 
 public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
     extensionInterface.initClass(type: type)
@@ -188,10 +190,18 @@ public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
 
 /// This variable is used to trigger a reloading of the method definitions in Godot, this is only needed
 /// for scenarios where SwiftGodot is being used with multiple active Godot runtimes in the same process
-public var swiftGodotLibraryGeneration: UInt16 = 0
+public var swiftGodotLibraryGeneration: UInt16 {
+    get { libraryGeneration.withLock { $0 } }
+    set { libraryGeneration.withLock { $0 = newValue } }
+}
+private let libraryGeneration = LockedState<UInt16>(0)
 
-var extensionInitCallbacks: [OpaquePointer: ((ExtensionInitializationLevel) -> Void)] = [:]
-var extensionDeInitCallbacks: [OpaquePointer: ((ExtensionInitializationLevel) -> Void)] = [:]
+private struct ExtensionCallbacks {
+    let initialize: (ExtensionInitializationLevel) -> Void
+    let deinitialize: (ExtensionInitializationLevel) -> Void
+}
+
+private let extensionCallbacks = LockedState<[OpaquePointer: ExtensionCallbacks]>([:])
 
 func loadFunctions(loader: GDExtensionInterfaceGetProcAddress) {
 
@@ -226,7 +236,7 @@ func extension_initialize(userData: UnsafeMutableRawPointer?, l: GDExtensionInit
         extensionInterface.pendingInitializers.removeAll()
         extensionInterface.initClasses()
     }
-    if let userData, let callback = extensionInitCallbacks[OpaquePointer(userData)] {
+    if let userData, let callback = extensionCallbacks.withLock({ $0[OpaquePointer(userData)]?.initialize }) {
         callback(level)
     }
     if level == .editor {
@@ -246,26 +256,29 @@ func extension_deinitialize(userData: UnsafeMutableRawPointer?, l: GDExtensionIn
     if level == .editor {
         EditorInterop.stopLoadingClassDocumentation()
     }
-    if level == .scene, Engine.getMainLoop() != nil, extensionDeInitCallbacks.count <= 1 {
+    if level == .scene, Engine.getMainLoop() != nil, extensionCallbacks.withLock({ $0.count <= 1 }) {
         // The last Swift extension is unloading, but the engine stays up: don't leave
         // GodotMainActor's pump connected to the tree.  A job queued later installs it again.
         GodotMainActorExecutor.shared.uninstallPump()
     }
     if let userData {
         let key = OpaquePointer(userData)
-        if let callback = extensionDeInitCallbacks[key] {
+        if let callback = extensionCallbacks.withLock({ $0[key]?.deinitialize }) {
             // Same as on the way in: `unregister` hands this token straight back to Godot, which
             // dereferences it as the `GDExtension` that owns the class.
             extensionInterface.setLibrary(userData)
             callback(level)
             if level == .core {
                 // Last one, remove
-                extensionDeInitCallbacks.removeValue(forKey: key)
+                let survivor = extensionCallbacks.withLock { callbacks in
+                    callbacks.removeValue(forKey: key)
+                    return callbacks.keys.first
+                }
 
                 // This extension's `GDExtension` object is freed as soon as we return, so the token must
                 // not outlive it. Any other extension still loaded in this runtime is a valid one to fall
                 // back to; when none is, nothing is left that could legally use it anyway.
-                if let survivor = extensionDeInitCallbacks.keys.first {
+                if let survivor {
                     extensionInterface.setLibrary(UnsafeMutableRawPointer(survivor))
                 }
             }
@@ -467,7 +480,9 @@ func toCallErrorType(_ godotCallError: GDExtensionCallErrorType) -> CallErrorTyp
     public let register_main_loop_callbacks: GDExtensionInterfaceRegisterMainLoopCallbacks?
 }
 
-@_spi(SwiftGodotRuntimePrivate) public var gi: GodotInterface!
+// Populated during engine startup, then read from every generated call
+// site. The host must quiesce calls before replacing the engine.
+@_spi(SwiftGodotRuntimePrivate) public internal(set) nonisolated(unsafe) var gi: GodotInterface!
 
 func loadGodotInterface(_ godotGetProcAddrPtr: GDExtensionInterfaceGetProcAddress) {
 
@@ -679,8 +694,9 @@ public func initializeSwiftModule(
         // token, long freed - and the next `unregister` would hand that to Godot to dereference.
         extensionInterface.setLibrary(UnsafeMutableRawPointer(libraryPtr))
     }
-    extensionInitCallbacks[libraryPtr] = initHook
-    extensionDeInitCallbacks[libraryPtr] = deInitHook
+    extensionCallbacks.withLock {
+        $0[libraryPtr] = ExtensionCallbacks(initialize: initHook, deinitialize: deInitHook)
+    }
     // Lets GodotMainActor start draining as soon as the engine is up, and run down its tasks
     // while the engine still is, at shutdown.
     prepareGodotMainActor(library: UnsafeMutableRawPointer(libraryPtr))

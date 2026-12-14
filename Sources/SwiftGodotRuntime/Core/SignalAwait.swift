@@ -76,7 +76,7 @@ final class OneShotConnection {
 /// emits from whatever thread it pleases, connections are released from whatever thread
 /// frees the emitter, and `withTaskCancellationHandler`'s `onCancel` is `@Sendable`, so
 /// every transition goes through the lock.
-final class OneShotAwaiter<Payload> {
+final class OneShotAwaiter<Payload>: @unchecked Sendable {
     private let lock = NIOLock()
     private var continuation: CheckedContinuation<Payload, any Error>?
     private weak var connection: OneShotConnection?
@@ -140,7 +140,7 @@ final class OneShotAwaiter<Payload> {
         }
     }
 
-    func fulfill(_ payload: Payload) {
+    func fulfill(_ payload: sending Payload) {
         takeContinuation()?.resume(returning: payload)
     }
 
@@ -192,7 +192,7 @@ final class OneShotAwaiter<Payload> {
 ///
 /// `nonisolated(nonsending)`, so `connect` and `disconnect` run on the caller's actor.
 nonisolated(nonsending) func awaitOneShotSignal<Payload>(
-    decode: @escaping (borrowing Arguments) throws(ArgumentAccessError) -> Payload,
+    decode: (borrowing Arguments) throws(ArgumentAccessError) -> Payload,
     connect: (Callable) throws -> Void,
     disconnect: (Callable) -> Void
 ) async throws -> Payload {
@@ -203,7 +203,7 @@ nonisolated(nonsending) func awaitOneShotSignal<Payload>(
     } else {
         resumesOnGodotMainActor = false
     }
-    let awaiter = OneShotAwaiter<Payload>(resumesOnGodotMainActor: resumesOnGodotMainActor)
+    let awaiter = OneShotAwaiter<[Variant?]>(resumesOnGodotMainActor: resumesOnGodotMainActor)
     defer {
         if resumesOnGodotMainActor {
             GodotMainActorHooks.arrived()
@@ -211,7 +211,7 @@ nonisolated(nonsending) func awaitOneShotSignal<Payload>(
     }
 
     do {
-        return try await withTaskCancellationHandler {
+        let values: [Variant?] = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
                 guard awaiter.begin(c) else { return }
 
@@ -223,12 +223,18 @@ nonisolated(nonsending) func awaitOneShotSignal<Payload>(
                     awaiter?.fail(SignalAwaitError.targetUnavailable)
                 }
                 let callable = connection.makeCallable { [weak awaiter] arguments in
-                    do throws(ArgumentAccessError) {
-                        let payload = try decode(arguments)
-                        awaiter?.fulfill(payload)
-                    } catch {
-                        awaiter?.fail(SignalAwaitError.payloadMismatch(error))
+                    // A signal may arrive on an engine worker. Only hand off
+                    // owned copies. The typed decoder stays on the waiting actor.
+                    var values = [Variant?]()
+                    values.reserveCapacity(arguments.count)
+                    for argument in Array(arguments) {
+                        if let argument {
+                            values.append(Variant(copying: argument.content))
+                        } else {
+                            values.append(nil)
+                        }
                     }
+                    awaiter?.fulfill(values)
                 }
 
                 // Keep both alive until the outcome is recorded: if the connection is
@@ -245,6 +251,11 @@ nonisolated(nonsending) func awaitOneShotSignal<Payload>(
             }
         } onCancel: {
             awaiter.cancel()
+        }
+        do {
+            return try decode(Arguments(from: values))
+        } catch {
+            throw SignalAwaitError.payloadMismatch(error)
         }
     } catch {
         // Cancellation can be delivered from any thread, so the handler above only

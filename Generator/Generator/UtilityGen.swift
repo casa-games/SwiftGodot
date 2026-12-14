@@ -8,8 +8,8 @@
 import ExtensionApi
 import Foundation
 
-func generateUtility(values: [JGodotUtilityFunction], outputDir: String?) async {
-    let p = await PrinterFactory.shared.initPrinter("utility", withPreamble: true)
+func generateUtility(values: [JGodotUtilityFunction], outputDir: String?) {
+    let p = PrinterFactory.shared.initPrinter("utility", withPreamble: true)
     defer {
         if let outputDir {
             p.save(outputDir + "utility.swift")

@@ -450,7 +450,7 @@ public final class Variant: Hashable, Equatable, CustomDebugStringConvertible, _
     public subscript(index: Variant) -> Variant? {
         get {
             var newContent: ContentType = Variant.zero
-            var copyIndex = index
+            let copyIndex = index
             var valid: GDExtensionBool = 0
 
             gi.variant_get(&content, &copyIndex.content, &newContent, &valid)
@@ -464,7 +464,7 @@ public final class Variant: Hashable, Equatable, CustomDebugStringConvertible, _
             }
         }
         set {
-            var copyIndex = index
+            let copyIndex = index
             var copyValue: Variant.ContentType = newValue?.content ?? Variant.zero
             var valid: GDExtensionBool = 0
             gi.variant_set(&content, &copyIndex.content, &copyValue, &valid)

@@ -25,7 +25,7 @@ enum MarshaledArgumentsCount {
     case expression(String)
 }
 
-enum GeneratedMethodKind {
+nonisolated enum GeneratedMethodKind: Sendable {
     case classMethod
     case utilityFunction
 }
@@ -812,7 +812,7 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 }
             }
             
-            func getMethodNameArgument() -> String {
+            @MainActor func getMethodNameArgument() -> String {
                 assert(generatedMethodKind == .classMethod)
                 
                 if staticAttribute == nil {

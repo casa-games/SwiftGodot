@@ -179,7 +179,7 @@ func generateVirtualProxy (_ p: Printer,
 
         /// Emits the guards that resolve the Swift object, followed by the argument preparation.
         /// `bail` is the statement used when a guard fails.
-        func printResolveAndArgs (bail: String) {
+        @MainActor func printResolveAndArgs (bail: String) {
             p ("guard let instance else { \(bail) }")
             if let arguments = method.arguments, arguments.count > 0 {
                 p ("guard let args else { \(bail) }")
@@ -514,16 +514,13 @@ var okList = Set<String>()
 var skipList = Set<String>()
 #endif
 
-func generateClasses (values: [JGodotExtensionAPIClass], outputDir: String?) async {
+func generateClasses (values: [JGodotExtensionAPIClass], outputDir: String?) {
     let filteredClasses = values.filter { shouldGenerateClass($0.name) }
     classesSelectedForGeneration = filteredClasses.map { $0.name }
 
-    await withTaskGroup(of: Void.self) { group in
-        for cdef in filteredClasses {
-            group.addTask {
-                await processClass (cdef: cdef, outputDir: outputDir)
-            }
-        }
+    // Registry mutations and emitted source must share the same isolation.
+    for cdef in filteredClasses {
+        processClass(cdef: cdef, outputDir: outputDir)
     }
 }
 
@@ -605,7 +602,7 @@ func generateSignalDocAppendix (_ p: Printer, cdef: JGodotExtensionAPIClass, sig
 
 let objectInherits = "Wrapped, _GodotBridgeable, _GodotNullableBridgeable"
 
-func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) async {
+func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) {
     guard shouldGenerateClass(cdef.name) else {
         return
     }
@@ -615,7 +612,7 @@ func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) async {
     let asSingleton = isSingleton && cdef.name != "EditorInterface"
     
     // Clear the result
-    let p = await PrinterFactory.shared.initPrinter(cdef.name, withPreamble: true)
+    let p = PrinterFactory.shared.initPrinter(cdef.name, withPreamble: true)
     
     // Save it
     defer {
@@ -664,7 +661,7 @@ func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) async {
         if noStaticCaches {
             p ("override open class var godotClassName: StringName { \"\(cdef.name)\" }")
         } else {
-            p ("private static var className = StringName(\"\(cdef.name)\")")
+            p ("private nonisolated(unsafe) static let className = StringName(\"\(cdef.name)\")")
             p ("override open class var godotClassName: StringName { className }")
         }
 

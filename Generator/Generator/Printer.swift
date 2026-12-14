@@ -99,16 +99,20 @@ class Printer {
             visibility = "\(visibility) "
         }
         
+        // Immutable engine-owned method bindings live as long as the process.
+        // C function pointers are already Sendable. Disable stored bindings when
+        // the host supports reinitialization.
+        let storage = type == "GDExtensionMethodBindPtr" ? "nonisolated(unsafe) static let" : "static let"
         if noStaticCaches && isStored && staticCachesOnMacOS {
             p("#if os(macOS)")
-            b("\(visibility)static let \(name): \(type) =", suffix: "()", block: block)
+            b("\(visibility)\(storage) \(name): \(type) =", suffix: "()", block: block)
             p("#else")
             b("\(visibility)static var \(name): \(type)", suffix: "", block: block)
             p("#endif")
         } else if noStaticCaches || !isStored {
             b("\(visibility)static var \(name): \(type)", suffix: "", block: block)
         } else {
-            b("\(visibility)static let \(name): \(type) =", suffix: "()", block: block)
+            b("\(visibility)\(storage) \(name): \(type) =", suffix: "()", block: block)
         }
     }
 
@@ -143,7 +147,7 @@ class Printer {
     }
 }
 
-actor PrinterFactory {
+final class PrinterFactory {
     static let shared = PrinterFactory()
 
     private var printers: [Printer] = []

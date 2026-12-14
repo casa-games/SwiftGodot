@@ -96,7 +96,7 @@ public final class GodotTasks: @unchecked Sendable {
         _ name: String,
         file: StaticString = #fileID,
         line: UInt = #line,
-        _ body: nonisolated(nonsending) @escaping (GodotFrames) async throws -> Void
+        _ body: @GodotMainActor @escaping (GodotFrames) async throws -> Void
     ) {
         GodotMainActor.assumeIsolated({ }, file: file, line: line)
         cancel(name)

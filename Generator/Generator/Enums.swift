@@ -66,7 +66,7 @@ func generateEnums (_ p: Printer, cdef: JClassInfo?, values: [JGodotGlobalEnumEl
         if isBitField || enumDef.name == "ConnectFlags" {
             let optionTypeName = getGodotType (SimpleType (type: enumDef.name))
             var optionNames: [String] = []
-            p ("public struct \(optionTypeName): OptionSet, CustomDebugStringConvertible") {
+            p ("public struct \(optionTypeName): OptionSet, CustomDebugStringConvertible, Sendable") {
                 p ("public let rawValue: Int")
                 p ("public init (rawValue: Int)") {
                     p ("self.rawValue = rawValue")
@@ -107,7 +107,7 @@ func generateEnums (_ p: Printer, cdef: JClassInfo?, values: [JGodotGlobalEnumEl
         p ("public enum \(getGodotType (SimpleType (type: enumDefName))): Int64, CaseIterable, _GodotBridgeableEnum\(extraConformances)") {
             var used = Set<Int> ()
             
-            func getName (_ enumVal: JGodotValueElement) -> String? {
+            @MainActor func getName (_ enumVal: JGodotValueElement) -> String? {
                 let enumValName = enumVal.name
                 if enumDefName == "InlineAlignment" {
                     if enumValName == "INLINE_ALIGNMENT_TOP_TO" || enumValName == "INLINE_ALIGNMENT_TO_TOP" ||
