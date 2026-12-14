@@ -176,7 +176,14 @@ nonisolated(nonsending) func awaitOneShotSignal<Payload>(
     // pool on the way back. Track its lifetime for shutdown only. An ordinary
     // frame must never wait for a signal continuation to reach the actor.
     let awaiter = OneShotAwaiter<[Variant?]>()
-    let executor = #isolation === GodotMainActor.shared ? GodotMainActorExecutor.shared : nil
+    // Unwrap before identity comparison. Swift 6.4.2 emits invalid LLVM
+    // phi nodes for the optional #isolation comparison in iOS Release.
+    let executor: GodotMainActorExecutor?
+    if let caller: any Actor = #isolation, caller === GodotMainActor.shared {
+        executor = GodotMainActorExecutor.shared
+    } else {
+        executor = nil
+    }
     if let executor, !executor.trackSignalWait(awaiter) {
         throw CancellationError()
     }
