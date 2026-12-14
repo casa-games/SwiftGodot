@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+editor="${GODOT_BIN:-$(command -v godot || true)}"
+[[ -x "$editor" ]] && [[ "$("$editor" --version)" = 4.8.stable.official.6b1d9928d ]] || {
+    echo "Select the official Godot 4.8 stable editor with GODOT_BIN." >&2
+    exit 1
+}
+export GODOT_BIN="$editor"
+scripts/check-engine-api --godot "$editor"
+out="${SWIFTGODOT_SCRATCH:-$PWD/.build}"
+args=(--scratch-path "$out" --force-resolved-versions --jobs "${JOBS:-4}")
+for target in SwiftGodot SwiftGodotRuntime SwiftGodotTestExtension SwiftGodotTestRunner; do
+    swift build "${args[@]}" --product "$target" -Xswiftc -warnings-as-errors
+done
+swift test "${args[@]}" --no-parallel -Xswiftc -warnings-as-errors
+bin=$(swift build "${args[@]}" --show-bin-path)
+scripts/test-runner --runner "$bin/SwiftGodotTestRunner"
+env -u SWIFTGODOT_TEST_FILTER "$bin/SwiftGodotTestRunner" --bin-path "$bin"
+scripts/test-generator-coverage --generator "$bin/Generator" --plugin-outputs "$out/plugins/outputs"
+scripts/test-editor-bindings --bin-path "$bin" --godot "$editor"
+scripts/test-native-ownership --bin-path "$bin" --godot "$editor" --output-dir "$out/probes/ownership" --full
+scripts/test-signal-delivery --bin-path "$bin" --godot "$editor" --output-dir "$out/probes/signals" --full
+scripts/test-runtime-lifecycle --compile-from "$bin" --godot "$editor" --output-dir "$out/probes/lifecycle"

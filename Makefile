@@ -1,4 +1,24 @@
-ODOCS=../SwiftGodotDocs/docs
+.DEFAULT_GOAL := verify
+JOBS ?= 4
+DOCS_OUTPUT ?= $(CURDIR)/.build/docs
+export PATH := $(CURDIR)/.build/tools:$(PATH)
+.PHONY: toolchain verify build-docs preview-docs
+
+toolchain:
+	@test "$$(uname -m)" = arm64 && test "$$(sw_vers -productVersion)" = 27.2.1 || { echo "Requires a macOS 27.2.1 Apple silicon host"; exit 1; }
+	@xcodebuild -version | grep -Fx "Xcode 27.2"
+	@swift --version | grep -F "Apple Swift version 6.4.2 "
+	@test "$$(xcrun --sdk macosx --show-sdk-version)" = 27.2
+
+verify: toolchain
+	JOBS=$(JOBS) scripts/verify-apple
+
+build-docs: toolchain
+	scripts/with-docs swift package --jobs $(JOBS) --force-resolved-versions --allow-writing-to-directory "$(DOCS_OUTPUT)" generate-documentation --target SwiftGodot --output-path "$(DOCS_OUTPUT)" --warnings-as-errors
+
+preview-docs: toolchain
+	scripts/with-docs swift package --force-resolved-versions preview-documentation --target SwiftGodot
+
 PREPARED_TOOLS_DIR=.build-tools
 PREPARED_GENERATOR=$(PREPARED_TOOLS_DIR)/Generator
 PREP_ENV=CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/module-cache"
@@ -6,15 +26,6 @@ PREP_SWIFT_BUILD_FLAGS=--disable-sandbox
 PREP_GENERATOR_SOURCE=
 
 .PHONY: prep prepare-generator
-
-all:
-	echo Targets:
-	echo    - build-docs: Builds the documentation
-	echo    - preview-docs: Start local web server serving the documentation
-	echo    - push-docs: Pushes the existing documentation, requires SwiftGodotDocs peer checked out
-	echo    - release: Dispatches binary publishing for an existing GitHub release
-	echo    - binary-artifacts: Builds binary XCFrameworks locally
-	echo    - prep: Builds the prepared Generator used by CodeGeneratorPlugin
 
 prep: prepare-generator
 
@@ -33,11 +44,11 @@ prepare-generator:
 			chmod +x "$(PREPARED_GENERATOR)"; \
 			placeholder=1; \
 		fi; \
-		if ! $(PREP_ENV) swift build $(PREP_SWIFT_BUILD_FLAGS) --product Generator; then \
+		if ! $(PREP_ENV) swift build --force-resolved-versions $(PREP_SWIFT_BUILD_FLAGS) --product Generator; then \
 			if test $$placeholder -eq 1; then rm -f "$(PREPARED_GENERATOR)"; fi; \
 			exit 1; \
 		fi; \
-		bin="$$($(PREP_ENV) swift build $(PREP_SWIFT_BUILD_FLAGS) --show-bin-path)/Generator"; \
+		bin="$$($(PREP_ENV) swift build --force-resolved-versions $(PREP_SWIFT_BUILD_FLAGS) --show-bin-path)/Generator"; \
 	fi; \
 	if ! test -x "$$bin"; then \
 		echo "Generator is not executable: $$bin"; \
@@ -52,34 +63,3 @@ prepare-generator:
 		chmod +x "$(PREPARED_GENERATOR)"; \
 		echo "$(PREPARED_GENERATOR) is up to date"; \
 	fi
-
-build-docs:
-	GENERATE_DOCS=1 DOCC_HTML_DIR=/Users/miguel/cvs/swift-docc-render-artifact/dist swift package \
-		--allow-writing-to-directory $(ODOCS) \
-		generate-documentation \
-		--target SwiftGodot \
-		--disable-indexing \
-		--transform-for-static-hosting \
-		--hosting-base-path /SwiftGodotDocs \
-		--source-service github \
-		--source-service-base-url https://github.com/migueldeicaza/SwiftGodot/blob/main \
-		--checkout-path . \
-		--emit-digest \
-		--output-path $(ODOCS) \
-		--verbose \
-		>& build-docs.log
-
-preview-docs:
-	GENERATE_DOCS=1 swift package --disable-sandbox preview-documentation --target SwiftGodot --disable-indexing --emit-digest
-
-release: check-version
-	scripts/release $(VERSION)
-
-check-version:
-	@if test x$(VERSION) = x; then echo You need to provide VERSION=TAG; exit 1; fi
-
-binary-artifacts:
-	scripts/build-binary-artifacts .build/binary-artifacts
-
-lint:
-	swiftlint lint Sources
