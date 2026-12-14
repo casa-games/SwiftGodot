@@ -21,18 +21,7 @@ import PackagePlugin
             return []
         }
 
-        let preparedGenerator = context.package.directoryURL
-            .appending([".build-tools", "Generator"])
-        let generator: URL
-        if FileManager.default.isExecutableFile(atPath: preparedGenerator.path) {
-            generator = preparedGenerator
-        } else {
-            do {
-                generator = try context.tool(named: "Generator").url
-            } catch {
-                throw PluginError.missingPreparedGenerator(preparedGenerator.path)
-            }
-        }
+        let generator = try context.tool(named: "Generator").url
 
         let api = context.package.directoryURL
             .appending(["Sources", "ExtensionApi", "extension_api.json"])
@@ -294,13 +283,10 @@ import PackagePlugin
 }
 
 enum PluginError: Error, CustomStringConvertible {
-    case missingPreparedGenerator(String)
     case staticCachesWithoutMultiProcess(String)
 
     var description: String {
         switch self {
-        case .missingPreparedGenerator(let path):
-            return "Missing SwiftGodot Generator at \(path). Run `make prep` from the SwiftGodot repository root."
         case .staticCachesWithoutMultiProcess(let target):
             return "\(target) is built with staticCachesOnMacOS but without the with_multi_process trait. Enable the trait on the SwiftGodot package reference of the host project (Xcode: the package's `traits` entry in the project file), or set staticCachesOnMacOS to false in Package.swift."
         }

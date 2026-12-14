@@ -14,21 +14,16 @@ let withEditorDocumentationTrait = "with_editor_documentation"
 //   XogotSwiftGodotRuntime, XogotExtensionApi and XogotExtensionApiJson (via
 //   -module-alias) so an application can embed this copy next to a user's own
 //   SwiftGodot without symbol clashes.
-// - usePreparedGenerator: CodeGeneratorPlugin does not depend on the Generator
-//   target and runs .build-tools/Generator instead, produced by `make prep`.
-//   Avoids Xcode relinking the generator (and regenerating the API) on every
-//   build of the host project.
 // - SwiftSyntax comes from the upstream swiftlang package. Xcode supplies the
 //   prebuilt macro dependencies when it can use them.
 // - emitStableInterfaces: emit library-evolution module interfaces in release
-//   builds, needed for the binary XCFramework distribution.
+//   builds for interface verification.
 // - suppressGeneratedWarnings: pass -suppress-warnings to the SwiftGodot target,
 //   whose sources are generated.
 // - staticCachesOnMacOS: with the with_multi_process trait, generated code
 //   avoids stored static caches so Godot can be reinitialized; this keeps the
 //   stored caches on macOS only, for hosts that reinitialize on iOS alone.
 let useVendoredModuleNames = false
-let usePreparedGenerator = false
 let emitStableInterfaces = true
 let suppressGeneratedWarnings = false
 let staticCachesOnMacOS = false
@@ -211,7 +206,7 @@ var targets: [Target] = [
     .plugin(
         name: "CodeGeneratorPlugin",
         capability: .buildTool(),
-        dependencies: usePreparedGenerator ? [] : ["Generator"]
+        dependencies: ["Generator"]
     ),
 
     // This is a build-time plugin that generates the EntryPoint.swift file,
