@@ -94,7 +94,7 @@ public enum GodotMainActorHooks {
         GodotMainActorExecutor.shared.setHooks(frameStarted: frameStarted, shuttingDown: shuttingDown)
     }
 
-    /// Only explicit frame waits participate in the frame-start barrier.
+    /// Track continuations for the final shutdown drain only.
     /// Pair with ``frameWaitArrived()`` once the task runs on GodotMainActor.
     public static func willResumeFrameWait() {
         GodotMainActorExecutor.shared.willResumeFrameWait()
@@ -110,10 +110,7 @@ public enum GodotMainActorHooks {
 final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
     static let shared = GodotMainActorExecutor()
 
-    /// How long a drain waits for resumed tasks still on their way to this executor.  They
-    /// normally arrive within a fraction of a millisecond. A longer delay means the global
-    /// executor's threads are all busy, and waiting for them would only stall the frame.
-    static let frameWaitTimeout: TimeInterval = 0.005
+    static let shutdownTimeout: TimeInterval = 0.25
 
     private enum PumpState {
         /// No pump; the next job requests one.
@@ -137,10 +134,6 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
     private var shuttingDown = false
     private var pumpState = PumpState.none
     private var isDraining = false
-    /// Set when a drain gave up waiting for arrivals, and cleared once every one of them
-    /// has arrived.  While set, drains do not wait. A busy thread pool causes a single stall
-    private var arrivalsAreLate = false
-    private var reportedLateArrivals = false
     private var frameStartedHook: (() -> Void)?
     private var shuttingDownHook: (() -> Void)?
 
@@ -326,14 +319,14 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
 
     func frameWaitArrived() {
         condition.lock()
+        precondition(frameWaitsInFlight > 0, "Frame continuation arrived without a reservation")
         frameWaitsInFlight -= 1
         condition.signal()
         condition.unlock()
     }
 
-    /// Drain jobs already submitted. Only a frame-clock continuation can
-    /// hold a live frame open. Signal waits participate exclusively in the
-    /// final drain, while Godot can still disconnect cancelled listeners.
+    /// Live frames never wait for jobs. Only a final shutdown drain waits for
+    /// cancellation cleanup while engine resources are still valid.
     func drain() {
         condition.lock()
         guard !isDraining, pumpState != .shutDown else {
@@ -344,29 +337,16 @@ final class GodotMainActorExecutor: SerialExecutor, @unchecked Sendable {
         var deadline: Date? = nil
         while true {
             if jobs.isEmpty {
-                if frameWaitsInFlight == 0 && (!shuttingDown || signalWaits.isEmpty) {
-                    arrivalsAreLate = false
+                guard shuttingDown, frameWaitsInFlight > 0 || !signalWaits.isEmpty else {
                     break
                 }
-                if arrivalsAreLate && !shuttingDown {
-                    break
-                }
-                // Teardown runs once, outside the frame budget. Bound it even
-                // if an application has blocked every cooperative worker.
-                let waitUntil = deadline ?? Date(timeIntervalSinceNow: shuttingDown ? 0.25 : Self.frameWaitTimeout)
+                let waitUntil = deadline ?? Date(timeIntervalSinceNow: Self.shutdownTimeout)
                 deadline = waitUntil
-                if !condition.wait(until: waitUntil) && jobs.isEmpty {
-                    let report = shuttingDown || !reportedLateArrivals
-                    arrivalsAreLate = true
-                    reportedLateArrivals = true
-                    let message = shuttingDown
-                        ? "GodotMainActor: shutdown timed out with \(signalWaits.count) pending signal waits and \(frameWaitsInFlight) frame waits"
-                        : "GodotMainActor: frame waits exceeded \(Int(Self.frameWaitTimeout * 1000)) ms. Late jobs will run on a later drain."
-                    if report {
-                        condition.unlock()
-                        GD.printErr(message)
-                        condition.lock()
-                    }
+                if !condition.wait(until: waitUntil) && jobs.isEmpty && (frameWaitsInFlight > 0 || !signalWaits.isEmpty) {
+                    let message = "GodotMainActor: shutdown timed out with \(signalWaits.count) pending signal waits and \(frameWaitsInFlight) frame waits"
+                    condition.unlock()
+                    GD.printErr(message)
+                    condition.lock()
                     break
                 }
                 continue

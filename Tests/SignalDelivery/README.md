@@ -19,10 +19,10 @@ Each process also emits a three-argument signal from a Godot worker and verifies
 the copied payload on the engine actor. That stage avoids frame waits, so signal
 timing and frame scheduling can be measured independently.
 
-A separate stage checks four exact three-frame waits. On macOS 15 and later,
-the loaded modes repeat their 24-task burst at each wait and check that the
-frame executor preference ends before control returns to the caller. macOS 14
-runs this stage without induced load because it lacks `TaskExecutor`.
+A separate stage checks four exact three-frame waits. The loaded modes repeat
+their 24-task burst at each wait and check that the frame executor preference
+ends before control returns to the caller. Only shutdown waits for pending
+continuations. A live frame drains queued work immediately.
 
 Each process quits with both a frame wait and a signal wait pending. Shutdown
 must cancel both, disconnect the listener and refuse to rearm it.
