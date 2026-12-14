@@ -61,26 +61,54 @@ final class GodotMainActorTests: Sendable {
         recorder.queueFree()
     }
 
-    /// A task awaiting a signal that is emitted during the drain resumes in that same drain,
-    /// every time, rather than whenever the resume makes it back from the thread pool.
+    /// Both listeners see the same emission. Only the immediate callback
+    /// must finish in the emitter's call stack. A second emission before
+    /// the waiter resumes must not replace its payload.
     @GodotMainActor
-    public func testSignalResumesLandInTheSameDrain() async throws {
-        let frames = GodotFrames()
+    public func testImmediateAndAwaitedSignalsKeepTheirDeliveryContracts() async throws {
+        let emitter = AnimationNode()
+        let signal = emitter.animationNodeRenamed
+        var seen: [Int64] = []
+        let token = try signal.connectImmediate { id, _, _ in
+            assertEqual(OS.getThreadCallerId(), OS.getMainThreadId())
+            seen.append(id)
+        }
         for attempt in 0 ..< 20 {
-            let emitter = Node()
-            let recorder = ResumeRecorder()
-            let task = Task { @GodotMainActor in
-                try await emitter.renamed.emitted
-                recorder.resumedOnFrame = Int(Engine.getProcessFrames())
+            let id = Int64(attempt * 2)
+            let waiter = Task { @GodotMainActor in
+                let (id, old, new) = try await signal.emitted
+                assertEqual(OS.getThreadCallerId(), OS.getMainThreadId())
+                return (id, old, new)
             }
-            try await frames.next()
-            assertEqual(emitter.getSignalConnectionList(signal: "renamed").count, 1, "attempt \(attempt): connected")
-            let emittedOnFrame = Int(Engine.getProcessFrames())
-            emitter.renamed.emit()
-            try await frames.next()
-            assertEqual(recorder.resumedOnFrame, emittedOnFrame, "attempt \(attempt): resumed in the drain it was emitted in")
-            _ = try await task.value
-            emitter.queueFree()
+            try await waitUntil("both signal listeners") {
+                emitter.getSignalConnectionList(signal: "animation_node_renamed").count == 2
+            }
+            assertEqual(signal.emit(id, "before", "after"), .ok)
+            assertEqual(seen.last, id)
+            assertEqual(emitter.getSignalConnectionList(signal: "animation_node_renamed").count, 1)
+            assertEqual(signal.emit(id + 1, "second", "ignored"), .ok)
+            assertEqual(seen.last, id + 1)
+            let (received, old, new) = try await waiter.value
+            assertEqual(received, id)
+            assertEqual(old, "before")
+            assertEqual(new, "after")
+        }
+        signal.disconnect(token)
+        assertEqual(emitter.getSignalConnectionList(signal: "animation_node_renamed").count, 0)
+        assertEqual(seen, (0 ..< 40).map(Int64.init))
+    }
+
+    @GodotMainActor
+    public func testImmediateConnectionRejectsFreedTarget() {
+        let object = Object()
+        let signal = SimpleSignal(target: object, signalName: "script_changed")
+        object.free()
+        do {
+            _ = try signal.connectImmediate { fail("freed emitter called a listener") }
+            fail("connected to a freed emitter")
+        } catch SignalAwaitError.targetUnavailable {
+        } catch {
+            fail("unexpected failure: \(error)")
         }
     }
 

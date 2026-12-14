@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Exercise immediate and async signal delivery with idle, suspended and blocked workers."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def build_fixture(project, modules):
+    # Reuse the empty macOS host. This probe links the full SwiftGodot product.
+    for name in ("Probe.gdextension", "project.godot", "main.tscn"):
+        shutil.copy2(ROOT / "Tests/NativeOwnership" / name, project)
+    shutil.copy2(modules / "libSwiftGodot.dylib", project)
+    subprocess.run([
+        "swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library",
+        "-I", modules, "-I", ROOT / "Sources/GDExtension/include",
+        "-L", project, "-lSwiftGodot", "-Xlinker", "-rpath", "-Xlinker", "@loader_path",
+        "-emit-library", "-module-name", "Probe", ROOT / "Tests/SignalDelivery/Probe.swift",
+        "-o", project / "libProbe.dylib",
+    ], check=True)
+    (project / ".godot").mkdir()
+    (project / ".godot/extension_list.cfg").write_text("res://Probe.gdextension\n")
+
+
+def check(args, project, mode, run):
+    name = f"{mode}-{run:02}" if args.full else mode
+    log = args.output_dir / (name + ".log")
+    home = project.parent / name
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), SIGNAL_LOAD=mode)
+    with log.open("w") as stream:
+        try:
+            result = subprocess.run([args.godot, "--headless", "--path", project],
+                                    stdout=stream, stderr=subprocess.STDOUT, env=env, timeout=30)
+        except subprocess.TimeoutExpired:
+            print(f"{name} timed out. See {log}")
+            return dict(mode=mode, run=run, asyncDelayFrames=[], failures=["Godot timed out"])
+    lines = log.read_text(errors="replace").splitlines()
+    failures = [line for line in lines if re.search(
+        r"UNEXPECTED|GodotMainActor:|ERROR:|WARNING:|Fatal error:|crashed", line)]
+    if result.returncode:
+        failures.append(f"Godot exited with {result.returncode}")
+    samples = [tuple(map(int, line.split()[1:])) for line in lines if line.startswith("DELIVERY ")]
+    if [(n, count) for n, count, _ in samples] != [(n, n) for n in range(1, 31)]:
+        failures.append("Expected 30 paired immediate and async deliveries in order")
+    if lines.count("WORKER payload returned to actor") != 1:
+        failures.append("Worker emission did not return its payload to the engine actor")
+    if lines.count("SHUTDOWN disconnected and refused retry") != 1:
+        failures.append("Shutdown did not cleanly cancel the actor signal wait")
+    # Scheduler latency is evidence, never a correctness threshold.
+    delays = [delay for _, _, delay in samples]
+    print(f"{name}: {len(samples)} pairs, {sum(bool(d) for d in delays)} later-frame resumes, "
+          f"{len(failures)} failures. See {log}")
+    return dict(mode=mode, run=run, asyncDelayFrames=delays, failures=failures)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", default="godot")
+    parser.add_argument("--bin-path", type=Path, required=True,
+                        help="SwiftPM products containing SwiftGodot.swiftmodule and its dylib")
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--full", action="store_true", help="Repeat each mode 12 times in rotating order")
+    args = parser.parse_args()
+    args.output_dir.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        project = Path(scratch) / "project"
+        project.mkdir()
+        build_fixture(project, args.bin_path.resolve(strict=True))
+        rows = []
+        modes = ("idle", "suspend", "block")
+        for run in range(12 if args.full else 1):
+            offset = run % len(modes)
+            rows.extend(check(args, project, mode, run) for mode in modes[offset:] + modes[:offset])
+    (args.output_dir / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
+    return int(any(row["failures"] for row in rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

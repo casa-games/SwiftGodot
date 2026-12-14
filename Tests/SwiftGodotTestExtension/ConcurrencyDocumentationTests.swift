@@ -328,70 +328,65 @@ final class ConcurrencyDocumentationTests: Sendable {
         node.queueFree()
     }
 
-    /// "If other code emits the signal, for example `_process` ... the task resumes after
-    /// the `_process` calls of that frame on Godot 4.5 and later. On earlier versions, it
-    /// resumes at the start of the next frame."
+    /// An immediate listener runs inside the emission, even during
+    /// processing. The async listener runs later on the engine actor.
     @GodotMainActor
-    public func testASignalEmittedFromProcessResumesInTheSameFrame() async throws {
+    public func testSignalDeliveryInsideProcess() async throws {
         let probe = DocProbe()
         let node = try add(ProcessHookNode())
         let emitter = Node()
+        defer {
+            node.onProcess = nil
+            emitter.queueFree()
+            node.queueFree()
+        }
+        let listener = try emitter.renamed.connectImmediate {
+            assertTrue(isOnGodotMainThread())
+            assertEqual(probe.emitFrame, currentFrame())
+            assertEqual(probe.emitProcessCount, node.processCount)
+            probe.events.append("immediate")
+        }
         node.onProcess = {
             guard probe.armed, probe.emitFrame == nil else { return }
             probe.emitFrame = currentFrame()
             probe.emitProcessCount = node.processCount
+            probe.events.append("emitting")
             emitter.renamed.emit()
+            probe.events.append("returned")
         }
         let task = Task { @GodotMainActor in
             try await emitter.renamed.emitted
-            probe.resumeFrame = currentFrame()
-            probe.resumeProcessCount = node.processCount
+            assertTrue(isOnGodotMainThread())
+            probe.events.append("awaited")
         }
-        try await waitUntil("the task to connect") {
-            emitter.getSignalConnectionList(signal: "renamed").count == 1
+        try await waitUntil("both listeners to connect") {
+            emitter.getSignalConnectionList(signal: "renamed").count == 2
         }
         probe.armed = true
-        try await waitUntil("the task to resume") { probe.resumeFrame != nil }
         try await task.value
-        node.onProcess = nil
-        let frames = (probe.resumeFrame ?? 0) - (probe.emitFrame ?? 0)
-        let processCalls = (probe.resumeProcessCount ?? 0) - (probe.emitProcessCount ?? 0)
-        GD.print("[doc] signal emitted in _process: resumed \(frames) frame(s) later, after \(processCalls) more _process call(s)")
-        assertEqual(processCalls, 0, "the task resumed before the next _process")
-        if hasMainLoopCallbacks() {
-            assertEqual(frames, 0, "the task resumed in the frame of the emission")
-        } else {
-            assertEqual(frames, 1, "the task resumed at the start of the next frame")
-        }
-        emitter.queueFree()
-        node.queueFree()
+        emitter.renamed.disconnect(listener)
+        assertEqual(probe.events, ["emitting", "immediate", "returned", "awaited"])
     }
 
-    /// "If code that runs on `GodotMainActor` emits a signal, a task that waits for that
-    /// signal resumes in the same run of jobs."
     @GodotMainActor
-    public func testASignalEmittedOnTheActorResumesBeforeProcess() async throws {
-        let probe = DocProbe()
+    public func testImmediateListenerPreservesFrameStartPhase() async throws {
         let node = try add(ProcessHookNode())
         let emitter = Node()
-        let task = Task { @GodotMainActor in
-            try await emitter.renamed.emitted
-            probe.resumeFrame = currentFrame()
-            probe.resumeProcessCount = node.processCount
+        defer { emitter.queueFree(); node.queueFree() }
+        var observedFrame: Int?
+        var processCalls: Int?
+        let listener = try emitter.renamed.connectImmediate {
+            observedFrame = currentFrame()
+            processCalls = node.processCount
         }
-        try await waitUntil("the task to connect") {
-            emitter.getSignalConnectionList(signal: "renamed").count == 1
-        }
-        // At the start of a frame, before _process.
         try await GodotFrames().next()
         let emitFrame = currentFrame()
         let emitProcessCount = node.processCount
         emitter.renamed.emit()
-        try await waitUntil("the task to resume") { probe.resumeFrame != nil }
-        try await task.value
-        assertEqual(probe.resumeFrame, emitFrame, "resumed in the same frame")
-        assertEqual(probe.resumeProcessCount, emitProcessCount, "resumed before that frame's _process")
-        emitter.queueFree()
-        node.queueFree()
+        assertEqual(observedFrame, emitFrame)
+        assertEqual(processCalls, emitProcessCount)
+        emitter.renamed.disconnect(listener)
+        try await GodotFrames().next()
+        assertEqual(node.processCount, emitProcessCount + 1)
     }
 }

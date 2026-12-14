@@ -59,6 +59,14 @@ class Demo: Node {
 }
 ```
 
+## Synchronous engine-thread signals
+
+Use `try signal.connectImmediate { ... }` on ``GodotMainActor`` for a typed signal
+that must update state inside the emission. The listener runs synchronously on
+every emission until disconnected. Keep the token and call `signal.disconnect(token)`
+when done. The callback checks actor isolation. Only use it when every emission
+runs on Godot's main thread. For worker emissions, use an asynchronous wait.
+
 ## One-shot signals
 
 A common idiom in Godot is to wait for a signal before continuing - a timeout, an
@@ -152,10 +160,10 @@ the await throws ``SignalAwaitError/payloadMismatch(_:)``.
 
 ### Which thread resumes
 
-**Execution resumes on the actor you awaited from.** Await from ``GodotMainActor`` and the
-code after the await runs on Godot's main thread, when the actor next runs its jobs. Await from a
-bare `Task { }` - which is isolated to nothing - and it resumes on the cooperative thread
-pool, where you must not touch the scene tree.
+**Execution resumes on the actor you awaited from.** An async signal wait has no
+frame deadline. On ``GodotMainActor``, the task continues on Godot's main thread
+when the resumed job reaches the executor and runs. Tasks without actor isolation
+can resume on a cooperative worker, where you must avoid touching the scene tree.
 
 Do not use `@MainActor` for this. It is not guaranteed to be Godot's main thread on any
 platform, and on several platforms it never is. See <doc:Concurrency> for the timing rules.
