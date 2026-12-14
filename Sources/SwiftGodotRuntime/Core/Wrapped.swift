@@ -1096,21 +1096,15 @@ private func objectClassName(_ handle: GodotNativeObjectPointer) -> String {
     return result.description
 }
 
-private func currentRefCount(_ handle: GodotNativeObjectPointer) -> Int32? {
-    let objectClass = objectClassName(handle)
-    var className = FastStringName(objectClass)
-    var methodName = FastStringName("get_reference_count")
-    guard let bind = withUnsafePointer(to: &className.content, { classPtr in
-        withUnsafePointer(to: &methodName.content) { methodPtr in
-            gi.classdb_get_method_bind(classPtr, methodPtr, 3905245786)
-        }
-    }) else {
-        return nil
-    }
-    var result: Int32 = 0
-    gi.object_method_bind_ptrcall(bind, handle, nil, &result)
-    return result
+#if DEBUG
+// No wrapper may survive here. Use the generated binding and the native int64_t
+// return slot, even though get_reference_count exposes an Int32 in Swift.
+private func currentRefCount(_ handle: GodotNativeObjectPointer) -> Int64 {
+    var count: Int64 = 0
+    gi.object_method_bind_ptrcall(RefCounted.method_get_reference_count, handle, nil, &count)
+    return count
 }
+#endif
 
 @inline(__always)
 private func isTrackedHandle(_ handle: GodotNativeObjectPointer) -> Bool {
@@ -1168,11 +1162,7 @@ public func releasePendingObjects() {
             }
 
 #if DEBUG
-            // Expensive, calls currentRefCount.
-            // Editor-managed RefCounted objects can reach zero before the deferred flush runs.
-            if let refCount = currentRefCount(handle), refCount <= 0 {
-                fatalError("We had a zero refCount handle here, this should not happen")
-            }
+            precondition(currentRefCount(handle) > 0, "Deferred release received a zero reference count")
 #endif
 
             var result: Bool = false
