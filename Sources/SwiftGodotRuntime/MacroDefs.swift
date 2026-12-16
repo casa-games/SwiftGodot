@@ -76,7 +76,7 @@ public enum ExportAccessors {
     /// name them. For APIs scripts call by method, such as ports of engine modules. Godot reports an accessor that
     /// collides with an inherited method when the class is registered (`Object 'X' already has member 'get_y'`).
     /// You are responsible for watching for collisions, but this might be a better choice if you're providing a large API surface to GDScript
-    /// that has some reason to call accessors directly. 
+    /// that has some reason to call accessors directly.
     case godot
     /// Allows you to specify exactly what you want the accessors to be named, for non-standard naming schemes or any need I haven't thought of.
     /// For read-only properties the `setter` is not used.

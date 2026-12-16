@@ -70,6 +70,10 @@ The maintained development host is an Apple silicon Mac running macOS 27.3 or la
 
 Open Package.swift in Xcode. Edit the generator under Generator/Generator. Run `make verify` with the official editor on PATH and `make build-docs` for the separate DocC dependency graph. [Testing guide](TESTING.md)
 
+## Moving exported properties to Godot 4.8
+
+This branch evaluates [SwiftGodot #827](https://github.com/migueldeicaza/SwiftGodot/pull/827). An exported property such as `auditLabel` still uses `audit_label` in Godot. Its generated methods now use `swift_get_audit_label` and `swift_set_audit_label` to avoid collisions with inherited methods. Prefer property access. Check any scripts, animation tracks and stored callables that invoke the old methods directly. If you control the name and it does not collide, use `@Export(accessors: .godot)` for the old spelling or `.named(getter:setter:)` for an explicit pair.
+
 # Driving Godot from Swift
 
 Use the sibling SwiftGodotKit package and the engine built by GodotApple. The Signal example under SwiftGodotKit/Examples/AppleHost shows how a SwiftUI button calls a Godot method and receives a signal.
