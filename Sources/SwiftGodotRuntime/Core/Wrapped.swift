@@ -744,7 +744,12 @@ func liveWrappedReference(for nativeHandle: GodotNativeObjectPointer) -> Wrapped
     }
 }
 
-private let userTypes = LockedState<[String: Object.Type]>([:])
+private struct UserRegistration {
+    let type: Object.Type
+    let library: OpaquePointer
+}
+
+private let userTypes = LockedState<[String: UserRegistration]>([:])
 
 @_spi(SwiftGodotRuntimePrivate) public
 var duplicateClassNameDetected: (_ name: StringName, _ type: Object.Type) -> Void {
@@ -800,13 +805,16 @@ func register<T: Object>(type name: StringName, parent: StringName, type: T.Type
     // `#initSwiftExtension(types:)` and the entry-point generator do - `T` binds to the array's
     // static element type, so `T.self` would record every class as `Object`.
     let key = name.description
-    userTypes.withLock { $0[key] = type }
-
-    
+    let library = extensionInterface.getLibrary()
     let retained = Unmanaged<AnyObject>.passRetained(type as AnyObject)
     info.class_userdata = retained.toOpaque()
     
-    gi.classdb_register_extension_class(extensionInterface.getLibrary(), &nameContent, &parent.content, &info)
+    gi.classdb_register_extension_class(library, &nameContent, &parent.content, &info)
+    guard gi.classdb_get_class_tag(&nameContent) != nil else {
+        retained.release()
+        return
+    }
+    userTypes.withLock { $0[key] = UserRegistration(type: type, library: OpaquePointer(library)) }
     EditorInterop.loadClassDocumentation(name: name.description, type: type)
     if var extensionInterface {
         if extensionInterface.classDBReady {
@@ -1015,11 +1023,23 @@ public func _registerEnumIfPossible<T>(_ type: T.Type) {
 public func unregister<T: Object>(type: T.Type) {
     let typeStr = String (describing: type)
     let name = StringName (typeStr)
+    let library = extensionInterface.getLibrary()
+    let owner = OpaquePointer(library)
+    // Duplicate, rejected and foreign registrations have no teardown work here.
+    guard let record = userTypes.withLock({ $0[typeStr] }),
+          record.type === type, record.library == owner else { return }
+
     pd ("Unregistering \(typeStr)")
-    EditorInterop.forgetClassDocumentation(name: typeStr)
-    withUnsafePointer (to: &name.content) { namePtr in
-        gi.classdb_unregister_extension_class(extensionInterface.getLibrary(), namePtr)
+    gi.classdb_unregister_extension_class(library, &name.content)
+    // Godot can refuse to remove a parent with active children. Keep its Swift
+    // type and documentation available until native removal actually succeeds.
+    guard gi.classdb_get_class_tag(&name.content) == nil else { return }
+    userTypes.withLock { types in
+        if types[typeStr]?.type === type && types[typeStr]?.library == owner {
+            types.removeValue(forKey: typeStr)
+        }
     }
+    EditorInterop.forgetClassDocumentation(name: typeStr)
 }
 
 /// Currently contains all instantiated objects, but might want to separate those
@@ -2155,7 +2175,7 @@ fileprivate func lookupGodotType(named className: String) -> AnyClass? {
 }
 /// Find existing Godot or User `Wrapped.Type` having a `className`
 func typeOfClass(named className: String) -> Object.Type? {
-    if let userType = userTypes.withLock({ $0[className] }) {
+    if let userType = userTypes.withLock({ $0[className]?.type }) {
         return userType
     }
     if let type = lookupGodotType(named: className) as? Object.Type {
@@ -2170,7 +2190,7 @@ func typeOfClass(named className: String) -> Object.Type? {
 /// classes are not returned. Script languages built on ``ScriptExtension`` use this to
 /// resolve a script class name to its compiled Swift type.
 public func registeredUserType(named className: String) -> Object.Type? {
-    userTypes.withLock({ $0[className] })
+    userTypes.withLock({ $0[className]?.type })
 }
 
 /// Discards the Swift wrapper, if any, that is currently bound to `handle`.

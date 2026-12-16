@@ -194,5 +194,10 @@ final class DuplicateClassRegistrationTests {
         assertEqual(duplicateClassNames, ["DuplicateClassTestNode"])
         assertTrue(ClassDB.classExists(class: "DuplicateClassTestNode"))
         assertTrue(registeredUserType(named: "DuplicateClassTestNode") === DuplicateClassTestNode.self)
+
+        unregister(type: DuplicateClassTestNode.self)
+        assertFalse(ClassDB.classExists(class: "DuplicateClassTestNode"))
+        assertTrue(registeredUserType(named: "DuplicateClassTestNode") == nil)
+        // The deferred second unregister must be a no-op.
     }
 }
