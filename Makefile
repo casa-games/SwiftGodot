@@ -6,9 +6,9 @@ export PATH := $(CURDIR)/.build/tools:$(PATH)
 
 toolchain:
 	@python3 -IB scripts/check_host.py
-	@xcodebuild -version | grep -Fx "Xcode 27.2"
-	@swift --version | grep -F "Apple Swift version 6.4.2 "
-	@test "$$(xcrun --sdk macosx --show-sdk-version)" = 27.2
+	@xcodebuild -version | grep -Fx "Xcode 27.3"
+	@swift --version | grep -F "Apple Swift version 6.4.4 "
+	@test "$$(xcrun --sdk macosx --show-sdk-version)" = 27.3
 
 verify: toolchain
 	JOBS=$(JOBS) scripts/verify-apple

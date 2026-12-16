@@ -10,9 +10,9 @@ a trusted branch. Pushes and pull requests do not start the job. It has read-onl
 repository access and runs the same verification and documentation commands.
 If GitHub cannot allocate a Mac, no toolchain or test step has run.
 
-Use Apple silicon with macOS 27.2 or later. The host check reads the minimum
-from the Swift package. Host patch releases can vary while Xcode 27.2,
-Swift 6.4.2 and the macOS 27.2 SDK stay pinned.
+Use Apple silicon with macOS 27.3 or later. The host check reads the minimum
+from the Swift package. Host patch releases can vary while Xcode 27.3,
+Swift 6.4.4 and the macOS 27.3 SDK stay pinned.
 
 For the Swift 6 ownership, signal, API coverage and editor checks, see [the Apple silicon verification guide](SWIFT6.md#verification-on-apple-silicon).
 

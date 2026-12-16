@@ -54,7 +54,7 @@ The generator rejects unexpected argument types. Its explicit native-pointer exc
 
 ## Verification on Apple silicon
 
-Use `make verify` for the locked suite. For individual checks, use Swift 6.4.2 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
+Use `make verify` for the locked suite. For individual checks, use Swift 6.4.4 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
 
 ```sh
 set -eu
@@ -87,4 +87,4 @@ check_runtime trait-release -c release --traits with_multi_process --scratch-pat
 
 Use [the shared-runtime fixtures](Tests/RuntimeLifecycle/README.md) for two extensions sharing one runtime and the deliberately retained default resource. Keep this diagnostic fixture separate from the zero-leak ownership gate. Some [headless engine tests](TESTING.md) intentionally emit errors for invalid inputs. Check the failure count and verbose shutdown output separately.
 
-Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.2 optimizer path that the simulator Debug build misses.
+Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.4 optimizer path that the simulator Debug build misses.
