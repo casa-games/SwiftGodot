@@ -103,6 +103,41 @@ final class ConstructionTests {
         }
     }
 
+    public func testScriptReplacementTransfersTheExistingReference() {
+        let original = Resource()
+        guard let handle = original.handle else { return fail("Missing native resource") }
+        let id = Int64(bitPattern: UInt64(original.getInstanceId()))
+        do {
+            guard let replacement = bindScriptInstance(ofType: ConstructionResource.self, to: handle) as? Resource
+            else { return fail("Expected a replacement resource") }
+            assertFalse(original.isValid)
+            assertNotNil(gi.object_get_instance_binding(handle, extensionInterface.getLibrary(), nil))
+            assertTrue(GD.instanceFromId(instanceId: id) === replacement)
+            assertTrue(bindScriptInstance(ofType: ConstructionResource.self, to: handle) === replacement)
+            assertNil(bindScriptInstance(ofType: ConstructionObject.self, to: handle))
+            assertEqual(replacement.getReferenceCount(), 1)
+            withExtendedLifetime(Variant(replacement)) {
+                assertEqual(replacement.getReferenceCount(), 2)
+            }
+            assertEqual(replacement.getReferenceCount(), 1)
+        }
+        releasePendingObjects()
+        assertFalse(GD.isInstanceIdValid(id: id))
+    }
+
+    public func testScriptOnBorrowedResourceTakesItsOwnReference() {
+        var name = FastStringName("Resource")
+        guard let handle = gi.classdb_construct_object3(&name.content),
+              let resource = bindScriptInstance(ofType: ConstructionResource.self, to: handle) as? Resource
+        else { return fail("Missing bound resource") }
+        let id = Int64(bitPattern: UInt64(resource.getInstanceId()))
+        resource.notification(what: Int32(Object.notificationPostinitialize))
+        assertEqual(resource.getReferenceCount(), 2)
+        assertFalse(resource.unreference(), "Dropping the native owner's reference destroyed the object")
+        assertEqual(resource.getReferenceCount(), 1)
+        assertTrue(GD.instanceFromId(instanceId: id) === resource)
+    }
+
     public func testCallerMayDeferPostinitialize() {
         checkConstruction {
             // Unlike ClassDB.instantiate, this API asks the callback to leave
