@@ -3,7 +3,7 @@ import SwiftGodot
 
 /// Exercises the construction and ownership cases from SwiftGodot #810.
 @Godot
-private final class ConstructionResource: Resource {
+final class ConstructionResource: Resource {
     var countsDuringInit: [Int32] = []
     var notifications = 0
     var linkedAfterInit = false
@@ -28,7 +28,7 @@ private final class ConstructionResource: Resource {
 }
 
 @Godot
-private final class ConstructionObject: Object {
+final class ConstructionObject: Object {
     var notifications = 0
 
     override func _notification(code: Int, reversed: Bool) {
@@ -38,8 +38,6 @@ private final class ConstructionObject: Object {
 
 @SwiftGodotTestSuite
 final class ConstructionTests {
-    public static var registeredTypes: [Object.Type] { [ConstructionResource.self, ConstructionObject.self] }
-
     /// The factory returns only the Swift wrapper. All native callers have
     /// relinquished their references by the time we inspect the result.
     private func checkConstruction(_ make: () -> ConstructionResource?) {
