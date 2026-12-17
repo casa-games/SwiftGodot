@@ -345,9 +345,9 @@ func toCallErrorType(_ godotCallError: GDExtensionCallErrorType) -> CallErrorTyp
 
     public let  get_native_struct_size: GDExtensionInterfaceGetNativeStructSize
 
-    public let  classdb_construct_object: GDExtensionInterfaceClassdbConstructObject
+    public let  classdb_construct_object3: GDExtensionInterfaceClassdbConstructObject3
     public let  classdb_get_method_bind: GDExtensionInterfaceClassdbGetMethodBind
-    public let  classdb_register_extension_class: GDExtensionInterfaceClassdbRegisterExtensionClass2
+    public let  classdb_register_extension_class6: GDExtensionInterfaceClassdbRegisterExtensionClass6
     public let  classdb_register_extension_class_signal: GDExtensionInterfaceClassdbRegisterExtensionClassSignal
     public let  classdb_register_extension_class_method: GDExtensionInterfaceClassdbRegisterExtensionClassMethod
     public let  classdb_register_extension_class_property: GDExtensionInterfaceClassdbRegisterExtensionClassProperty
@@ -516,10 +516,10 @@ func loadGodotInterface(_ godotGetProcAddrPtr: GDExtensionInterfaceGetProcAddres
 
         get_native_struct_size: load("get_native_struct_size"),
 
-        classdb_construct_object: load("classdb_construct_object"),
+        classdb_construct_object3: load("classdb_construct_object3"),
         classdb_get_method_bind: load("classdb_get_method_bind"),
 
-        classdb_register_extension_class: load("classdb_register_extension_class2"),
+        classdb_register_extension_class6: load("classdb_register_extension_class6"),
         classdb_register_extension_class_signal: load("classdb_register_extension_class_signal"),
         classdb_register_extension_class_method: load("classdb_register_extension_class_method"),
         classdb_register_extension_class_property: load("classdb_register_extension_class_property"),

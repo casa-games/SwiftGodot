@@ -335,15 +335,19 @@ func generateMethods (_ p: Printer,
     }
     
     if virtuals.count > 0 {
-        p ("@_spi(SwiftGodotRuntimePrivate) open override class func getVirtualDispatcher(name: StringName) -> GDExtensionClassCallVirtual?"){
+        p ("@_spi(SwiftGodotRuntimePrivate) open override class func getVirtualDispatcher(name: StringName, hash: UInt32) -> GDExtensionClassCallVirtual?"){
             p ("guard implementedOverrides().contains(name) else { return nil }")
             p ("switch name.description") {
                 for name in virtuals.keys.sorted() {
                     p ("case \"\(name)\":")
+                    guard let hash = virtuals[name]?.1.hash.flatMap(UInt32.init(exactly:)) else {
+                        fatalError("Missing virtual signature hash for \(cdef.name).\(name)")
+                    }
+                    p ("    guard hash == \(hash) else { return nil }")
                     p ("    return _\(cdef.name)_proxy\(name)")
                 }
                 p ("default:")
-                p ("    return super.getVirtualDispatcher (name: name)")
+                p ("    return super.getVirtualDispatcher(name: name, hash: hash)")
             }
         }
     }
@@ -666,7 +670,7 @@ func processClass (cdef: JGodotExtensionAPIClass, outputDir: String?) {
             public required init(_ context: InitContext) {
                 super.init(context)
 
-                if context.origin.takesInitialReference {
+                if context.origin == .adoptedHandle {
                     _ = initRef()
                 }
             }
