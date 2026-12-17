@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Reload a Swift extension with live native instances in an isolated Godot editor."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from apple_probe import ROOT, swift_compiler
+
+FIXTURE = ROOT / "Tests/RuntimeLifecycle/reload"
+
+
+def check_output(output):
+    if re.search(r"ERROR:|Parse Error|crashed|leaked|still (?:in use|registered) at exit|LIVE_RELOAD_FAILURE",
+                 output, re.I):
+        return "Editor failure or leaked objects"
+    ids = re.findall(r"^LIVE_IDS (-?\d+) (-?\d+)$", output, re.M)
+    if len(ids) != 1 or ids[0][0] == ids[0][1] or "0" in ids[0]:
+        return "Expected two distinct live IDs"
+    if re.findall(r"^LIVE_CHECK (.*)$", output, re.M) != list("012345"):
+        return "Missing or repeated live reload checks"
+    for kind, identity in zip(("NODE", "RESOURCE"), ids[0]):
+        releases = re.findall(rf"^LIVE_{kind}_DEINIT (.*)$", output, re.M)
+        if releases != [identity] * 6:
+            return f"Expected six {kind} wrappers for {identity} to deinitialize, observed {releases}"
+    if output.splitlines().count("LIVE_OBJECTS_RELEASED") != 1:
+        return "Extension did not unload cleanly"
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", required=True)
+    parser.add_argument("--bin-path", type=Path, required=True)
+    args = parser.parse_args()
+    modules = args.bin_path.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="swiftgodot-live-reload-") as scratch:
+        home = Path(scratch) / "home"
+        home.mkdir()
+        project = Path(scratch) / "project"
+        shutil.copytree(FIXTURE / "project", project, ignore=shutil.ignore_patterns(".godot"))
+        library = project / "bin"
+        shutil.copy2(modules / "libSwiftGodot.dylib", library)
+        subprocess.run([
+            *swift_compiler(), "-I", modules, "-I", ROOT / "Sources/GDExtension/include",
+            "-L", library, "-lSwiftGodot", "-Xlinker", "-rpath", "-Xlinker", "@loader_path",
+            "-load-plugin-executable", f"{modules}/SwiftGodotMacroLibrary#SwiftGodotMacroLibrary",
+            "-emit-library", "-module-name", "Live", FIXTURE / "Probe.swift",
+            "-o", library / "libLive.dylib",
+        ], check=True, timeout=90)
+        environment = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+            environment[key] = str(home / key)
+        result = subprocess.run(
+            [args.godot, "--headless", "--editor", "--path", project, "--quit-after", "125"],
+            env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
+        )
+        failure = check_output(result.stdout)
+        if result.returncode or failure:
+            print(result.stdout)
+            raise SystemExit(f"Live reload failed (exit {result.returncode}): {failure or 'editor exit'}")
+        for line in result.stdout.splitlines():
+            if "WARNING:" in line:
+                print(line)
+        print("5 editor reloads, stable IDs, 2 resource references, 6 releases per Swift type and clean unload.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.TimeoutExpired as error:
+        if error.stdout:
+            print(error.stdout.decode(errors="replace"))
+        raise SystemExit(f"Live reload timed out after {error.timeout}s running {error.cmd[0]}")
