@@ -33,6 +33,11 @@ incompatible with the new callbacks.
   and the counted property-list cleanup callback. The registry owns callback
   data while a class remains registered. Optional Callable argument counts
   remain unspecified for variadic Swift closures.
+- Custom hosts can drop the old `ExtensionInterface.initClass(type:)` hook.
+  Each successful registration now owns its initialization state and method
+  callbacks. Register manual methods after the class, in its owning library.
+  Removing that class releases captured closures. Reloading the same Swift
+  type registers its methods again without disturbing sibling classes.
 
 See [two-engine verification](TESTING.md#verify-the-modern-runtime-against-two-engines)
 for the release comparison. Re-run it whenever the generated API, native

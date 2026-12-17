@@ -35,6 +35,7 @@ verify_runtime() {
     echo "Checking runtime with $("$engine" --version)"
     env -u SWIFTGODOT_TEST_FILTER GODOT_BIN="$engine" "$bin/SwiftGodotTestRunner" --bin-path "$bin"
     scripts/test-editor-bindings --bin-path "$bin" --godot "$engine"
+    scripts/test-live-reload --bin-path "$bin" --godot "$engine"
     scripts/test-native-ownership --bin-path "$bin" --godot "$engine" --output-dir "$reports/ownership" --full
     scripts/test-signal-delivery --bin-path "$bin" --godot "$engine" --output-dir "$reports/signals" --full
     scripts/test-runtime-lifecycle --compile-from "$bin" --godot "$engine" --output-dir "$reports/lifecycle"

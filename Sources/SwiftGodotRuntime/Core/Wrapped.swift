@@ -738,6 +738,8 @@ func liveWrappedReference(for nativeHandle: GodotNativeObjectPointer) -> Wrapped
 private final class UserRegistration {
     let type: Object.Type
     let library: OpaquePointer
+    var initialized = false
+    var methods: [BridgedFunctionInfo] = []
 
     init(type: Object.Type, library: OpaquePointer) {
         self.type = type
@@ -751,6 +753,29 @@ private final class UserRegistration {
 }
 
 private let userTypes = LockedState<[String: UserRegistration]>([:])
+
+/// Macro-generated initializers also visit their superclass. Run each once per
+/// successful registration, even when dyld keeps the Swift type across reloads.
+public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
+    let key = String(describing: type)
+    return userTypes.withLock { types in
+        guard let registration = types[key], registration.type === type,
+              !registration.initialized else { return false }
+        registration.initialized = true
+        return true
+    }
+}
+
+/// Godot borrows method userdata until the owning class is removed.
+func retainMethod(_ method: BridgedFunctionInfo, for name: StringName) -> UnsafeMutableRawPointer? {
+    let key = name.description
+    let owner = OpaquePointer(extensionInterface.getLibrary())
+    return userTypes.withLock { types in
+        guard let registration = types[key], registration.library == owner else { return nil }
+        registration.methods.append(method)
+        return Unmanaged.passUnretained(method).toOpaque()
+    }
+}
 
 @_spi(SwiftGodotRuntimePrivate) public
 var duplicateClassNameDetected: (_ name: StringName, _ type: Object.Type) -> Void {
@@ -808,11 +833,18 @@ func register<T: Object>(type name: StringName, parent: StringName, type: T.Type
     guard ClassDB.classExists(class: name) else { return }
     userTypes.withLock { $0[key] = registration }
     EditorInterop.loadClassDocumentation(name: name.description, type: type)
-    if var extensionInterface {
-        if extensionInterface.classDBReady {
+    if var interface = extensionInterface {
+        if interface.classDBReady {
             _ = type.classInitializer
         } else {
-            extensionInterface.pendingInitializers.append({ _ = type.classInitializer })
+            interface.pendingInitializers.append { [weak registration] in
+                guard let registration, userTypes.withLock({ $0[key] === registration }) else { return }
+                // Another library can reach the scene level first.
+                let previous = extensionInterface.getLibrary()
+                extensionInterface.setLibrary(UnsafeMutableRawPointer(registration.library))
+                defer { extensionInterface.setLibrary(previous) }
+                _ = type.classInitializer
+            }
         }
     }
 }
@@ -1026,12 +1058,14 @@ public func unregister<T: Object>(type: T.Type) {
     // Godot can refuse to remove a parent with active children. Keep its Swift
     // type and documentation available until native removal actually succeeds.
     guard !ClassDB.classExists(class: name) else { return }
-    userTypes.withLock { types in
-        if types[typeStr]?.type === type && types[typeStr]?.library == owner {
-            types.removeValue(forKey: typeStr)
+    // Releasing a captured closure can call SwiftGodot again. Keep the record
+    // alive through removal so arbitrary user code runs outside the lock.
+    withExtendedLifetime(record) {
+        userTypes.withLock { types in
+            if types[typeStr] === record { types.removeValue(forKey: typeStr) }
         }
+        EditorInterop.forgetClassDocumentation(name: typeStr)
     }
-    EditorInterop.forgetClassDocumentation(name: typeStr)
 }
 
 /// Currently contains all instantiated objects, but might want to separate those

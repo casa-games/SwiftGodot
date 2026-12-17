@@ -55,8 +55,6 @@ private func pinSwiftRuntimeModules() {
 #endif
 
 public protocol ExtensionInterface {
-    func initClass(type: AnyClass) -> Bool
-
     func initClasses()
 
     func variantShouldDeinit(variant: Variant?, content: UnsafeRawPointer) -> Bool
@@ -100,10 +98,6 @@ public protocol ExtensionInterface {
 }
 
 public extension ExtensionInterface {
-    func initClass(type: AnyClass) -> Bool {
-        true
-    }
-
     // Register any general Godot classes/methods here. Anything registered here must also be
     // unregistered on deinit, or a hot reload leaves it dangling in ClassDB.
     func initClasses() {
@@ -129,15 +123,10 @@ class LibGodotExtensionInterface: ExtensionInterface {
 
     private var library: GDExtensionClassLibraryPtr
     private let getProcAddrFun: GDExtensionInterfaceGetProcAddress
-    private var initedClasses = Set<ObjectIdentifier>()
 
     public init(library: GDExtensionClassLibraryPtr, getProcAddrFun: GDExtensionInterfaceGetProcAddress) {
         self.library = library
         self.getProcAddrFun = getProcAddrFun
-    }
-
-    public func initClass(type: AnyClass) -> Bool {
-        initedClasses.insert(ObjectIdentifier(type)).inserted
     }
 
     public func variantShouldDeinit(variant: Variant?, content: UnsafeRawPointer) -> Bool {
@@ -183,10 +172,6 @@ class LibGodotExtensionInterface: ExtensionInterface {
 /// The host installs this C ABI context during engine startup. Like gi it
 /// must remain valid until every client has stopped using Godot.
 public internal(set) nonisolated(unsafe) var extensionInterface: ExtensionInterface!
-
-public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
-    extensionInterface.initClass(type: type)
-}
 
 /// This variable is used to trigger a reloading of the method definitions in Godot, this is only needed
 /// for scenarios where SwiftGodot is being used with multiple active Godot runtimes in the same process

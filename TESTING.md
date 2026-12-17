@@ -62,7 +62,13 @@ make verify-modern
 The second command checks the strict editor receipt and native resolver,
 then builds the bindings once. Both the official 4.8 editor and the local
 `deprecated=no` editor run the same engine, editor, ownership, signal and
-lifecycle tests. The official editor supplies the full API for generation.
+lifecycle tests. The live editor plugin reloads a Swift node and resource
+five times, checks both methods and their original IDs, counts the native
+references and requires all twelve wrappers to be released after unload.
+To run just this case after a Debug build, use
+`scripts/test-live-reload --bin-path .build/debug --godot "$GODOT_BIN"`.
+
+The official editor supplies the full API for generation.
 The strict editor deliberately exposes fewer classes. Reports from that
 second run live in `.build/probes/strict`. The cached-default lifecycle
 fixture intentionally retains one resource to exercise shutdown.

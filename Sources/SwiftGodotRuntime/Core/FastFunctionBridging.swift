@@ -12,9 +12,14 @@ public typealias BridgedFunction = (
     borrowing Arguments
 ) -> FastVariant?
 
-struct BridgedFunctionInfo {
+final class BridgedFunctionInfo {
     let function: BridgedFunction
     let returnedType: Variant.GType?
+
+    init(function: @escaping BridgedFunction, returnedType: Variant.GType?) {
+        self.function = function
+        self.returnedType = returnedType
+    }
 }
 
 /// Internal API.
@@ -116,49 +121,9 @@ public func _registerMethod(
     defaultArguments: [Variant?] = [],
     function: @escaping BridgedFunction
 ) {
-    let argPtr = UnsafeMutablePointer<GDExtensionPropertyInfo>.allocate(capacity: arguments.count)
-    defer { argPtr.deallocate() }
-    let argMeta = UnsafeMutablePointer<GDExtensionClassMethodArgumentMetadata>.allocate(capacity: arguments.count)
-    defer { argMeta.deallocate() }
-    var i = 0
-    for arg in arguments {
-        argPtr [i] = arg.makeNativeStruct()
-        argMeta [i] = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
-        i += 1
-    }
-    let returnMeta = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
-    var retInfo = GDExtensionPropertyInfo ()
-    if let returnValue {
-        retInfo = returnValue.makeNativeStruct()
-    }
-
-    // TODO: leaks, never deallocated
-    let userdata = UnsafeMutablePointer<BridgedFunctionInfo>.allocate(capacity: 1)
-    userdata.initialize(to: .init(function: function, returnedType: returnValue?.propertyType))
-
-    withDefaultArgumentPointers(defaultArguments) { defaultArgsPtr, defaultArgsCount in
-    withUnsafeMutablePointer(to: &name.content) { namePtr in
-        withUnsafeMutablePointer(to: &retInfo) { retInfoPtr in
-        var info = GDExtensionClassMethodInfo (
-            name: namePtr,
-            method_userdata: userdata,
-            call_func: call_func,
-            ptrcall_func: nil, //ClassInfo.bind_call_ptr,
-            method_flags: UInt32 (flags.rawValue),
-            has_return_value: GDExtensionBool (returnValue != nil ? 1 : 0),
-            return_value_info: retInfoPtr,
-            return_value_metadata: returnMeta,
-            argument_count: UInt32(arguments.count),
-            arguments_info: argPtr,
-            arguments_metadata: argMeta, // GDExtensionClassMethodArgumentMetadata
-            default_argument_count: defaultArgsCount,
-            default_arguments: defaultArgsPtr) // GDExtensionVariantPtr)
-            withUnsafePointer(to: &className.content) { namePtr in
-                gi.classdb_register_extension_class_method (extensionInterface.getLibrary(), namePtr, &info)
-            }
-        }
-    }
-    }
+    _registerMethod(className: className, name: name, flags: flags, returnValue: returnValue,
+                    arguments: arguments, defaultArguments: defaultArguments, function: function,
+                    ptrFunction: nil)
 }
 
 public func _registerMethod(
@@ -169,49 +134,48 @@ public func _registerMethod(
     arguments: [PropInfo],
     defaultArguments: [Variant?] = [],
     function: @escaping BridgedFunction,
-    ptrFunction: @escaping GDExtensionClassMethodPtrCall
+    ptrFunction: GDExtensionClassMethodPtrCall?
 ) {
-    let argPtr = UnsafeMutablePointer<GDExtensionPropertyInfo>.allocate(capacity: arguments.count)
-    defer { argPtr.deallocate() }
-    let argMeta = UnsafeMutablePointer<GDExtensionClassMethodArgumentMetadata>.allocate(capacity: arguments.count)
-    defer { argMeta.deallocate() }
-    var i = 0
-    for arg in arguments {
-        argPtr [i] = arg.makeNativeStruct()
-        argMeta [i] = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
-        i += 1
+    let method = BridgedFunctionInfo(function: function, returnedType: returnValue?.propertyType)
+    guard let userdata = retainMethod(method, for: className) else {
+        GD.printErr("Cannot register \(className).\(name) outside its owning extension")
+        return
     }
-    let returnMeta = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
-    var retInfo = GDExtensionPropertyInfo ()
-    if let returnValue {
-        retInfo = returnValue.makeNativeStruct()
-    }
-    // TODO: leaks, never deallocated
-    let userdata = UnsafeMutablePointer<BridgedFunctionInfo>.allocate(capacity: 1)
-    userdata.initialize(to: .init(function: function, returnedType: returnValue?.propertyType))
 
-    withDefaultArgumentPointers(defaultArguments) { defaultArgsPtr, defaultArgsCount in
-    withUnsafeMutablePointer(to: &name.content) { namePtr in
-        withUnsafeMutablePointer(to: &retInfo) { retInfoPtr in
-        var info = GDExtensionClassMethodInfo (
-            name: namePtr,
-            method_userdata: userdata,
-            call_func: call_func,
-            ptrcall_func: ptrFunction,
-            method_flags: UInt32 (flags.rawValue),
-            has_return_value: GDExtensionBool (returnValue != nil ? 1 : 0),
-            return_value_info: retInfoPtr,
-            return_value_metadata: returnMeta,
-            argument_count: UInt32(arguments.count),
-            arguments_info: argPtr,
-            arguments_metadata: argMeta, // GDExtensionClassMethodArgumentMetadata
-            default_argument_count: defaultArgsCount,
-            default_arguments: defaultArgsPtr) // GDExtensionVariantPtr)
-            withUnsafePointer(to: &className.content) { namePtr in
-                gi.classdb_register_extension_class_method (extensionInterface.getLibrary(), namePtr, &info)
+    // Each native property borrows strings from the original PropInfo.
+    defer { withExtendedLifetime((arguments, returnValue)) {} }
+    let none = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
+    let argPtr = UnsafeMutablePointer<GDExtensionPropertyInfo>.allocate(capacity: arguments.count)
+    let argMeta = UnsafeMutablePointer<GDExtensionClassMethodArgumentMetadata>.allocate(capacity: arguments.count)
+    defer {
+        argPtr.deallocate()
+        argMeta.deallocate()
+    }
+    for (index, argument) in arguments.enumerated() {
+        argPtr[index] = argument.makeNativeStruct()
+        argMeta[index] = none
+    }
+    var retInfo = returnValue?.makeNativeStruct() ?? GDExtensionPropertyInfo()
+    withDefaultArgumentPointers(defaultArguments) { defaults, count in
+        withUnsafeMutablePointer(to: &name.content) { methodName in
+            withUnsafeMutablePointer(to: &retInfo) { result in
+                var info = GDExtensionClassMethodInfo(
+                    name: methodName,
+                    method_userdata: userdata,
+                    call_func: call_func,
+                    ptrcall_func: ptrFunction,
+                    method_flags: UInt32(flags.rawValue),
+                    has_return_value: GDExtensionBool(returnValue != nil ? 1 : 0),
+                    return_value_info: result,
+                    return_value_metadata: none,
+                    argument_count: UInt32(arguments.count),
+                    arguments_info: argPtr,
+                    arguments_metadata: argMeta,
+                    default_argument_count: count,
+                    default_arguments: defaults)
+                gi.classdb_register_extension_class_method(extensionInterface.getLibrary(), &className.content, &info)
             }
         }
-    }
     }
 }
 
@@ -244,7 +208,7 @@ private func call_func(
 ) {
     guard let udata else { return }
 
-    let finfo = udata.assumingMemoryBound(to: BridgedFunctionInfo.self).pointee
+    let finfo = Unmanaged<BridgedFunctionInfo>.fromOpaque(udata).takeUnretainedValue()
     
     let ret = withArguments(pargs: variantArgs, argc: argc) { arguments in
         finfo.function(classInstance, arguments)
