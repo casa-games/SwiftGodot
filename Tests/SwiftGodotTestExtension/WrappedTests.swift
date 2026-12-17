@@ -201,3 +201,82 @@ final class DuplicateClassRegistrationTests {
         // The deferred second unregister must be a no-op.
     }
 }
+
+@Godot
+private final class MethodLifetimeProbe: Object {
+    @Callable func marker() -> Int { 42 }
+}
+
+private final class MethodCapture {
+    var calls = 0
+}
+
+@SwiftGodotTestSuite
+final class MethodRegistrationTests {
+    public func testMethodCapturesBelongToOneRegistration() {
+        let name: StringName = "MethodLifetimeProbe"
+        for _ in 0..<2 {
+            register(type: MethodLifetimeProbe.self)
+
+            // Each registration path must independently keep its closure alive.
+            weak var manual: MethodCapture?
+            weak var fast: MethodCapture?
+            weak var fastWithPtrcall: MethodCapture?
+            do {
+                let a = MethodCapture()
+                let b = MethodCapture()
+                let c = MethodCapture()
+                manual = a
+                fast = b
+                fastWithPtrcall = c
+                ClassInfo<MethodLifetimeProbe>(name: name).registerMethod(
+                    name: "manual_probe", flags: .default, returnValue: nil, arguments: []
+                ) { _ in
+                    { _ in
+                        a.calls += 1
+                        return nil
+                    }
+                }
+                _registerMethod(
+                    className: name, name: "fast_probe", flags: .default, returnValue: nil, arguments: []
+                ) { _, _ in
+                    b.calls += 1
+                    return nil
+                }
+                _registerMethod(
+                    className: name, name: "fast_ptr_probe", flags: .default, returnValue: nil, arguments: [],
+                    function: { _, _ in
+                        c.calls += 1
+                        return nil
+                    },
+                    ptrFunction: { _, _, _, _ in }
+                )
+            }
+
+            // Removing a different class must leave all three callbacks usable.
+            register(type: DuplicateClassProbeNode.self)
+            unregister(type: DuplicateClassProbeNode.self)
+            guard manual != nil, fast != nil, fastWithPtrcall != nil else {
+                fail("Method userdata released before its class was removed")
+                unregister(type: MethodLifetimeProbe.self)
+                return
+            }
+
+            let object = MethodLifetimeProbe()
+            assertEqual(Int.fromVariant(object.call(method: "marker")), 42, "Macro methods must survive re-registration")
+            _ = object.call(method: "manual_probe")
+            _ = object.call(method: "fast_probe")
+            _ = object.call(method: "fast_ptr_probe")
+            object.free()
+            assertEqual(manual?.calls, 1)
+            assertEqual(fast?.calls, 1)
+            assertEqual(fastWithPtrcall?.calls, 1)
+
+            unregister(type: MethodLifetimeProbe.self)
+            assertFalse(ClassDB.classExists(class: name))
+            assertNil(manual, "ClassInfo retained its closure after unregister")
+            assertNil(fast, "Fast registration retained its closure after unregister")
+            assertNil(fastWithPtrcall, "Fast registration with a ptrcall retained its closure after unregister")
+        }
+    }
+}
