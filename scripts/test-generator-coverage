@@ -31,13 +31,17 @@ def differences(cls, source, expected, virtual):
     # Require the bind and, for virtual methods, both the dispatch edge and the actual proxy.
     bindings = set(re.findall(r'var methodName = FastStringName\("(\w+)"\)', source))
     calls = set(re.findall(r'gi\.object_method_bind_\w+\((?:\w+\.)?method_(\w+)\b', source))
-    cases = re.findall(r'case "(\w+)":\s+return _' + cls + r'_proxy(\w+)', source)
-    dispatch = {name for name, destination in cases if name == destination}
+    cases = re.findall(r'case "(\w+)":\s+guard hash == (\d+) else \{ return nil \}'
+                       r'\s+return _' + cls + r'_proxy(\w+)', source)
+    dispatch = {name: int(signature) for name, signature, target in cases if name == target}
+    for name in sorted(dispatch.keys() & virtual.keys()):
+        if dispatch[name] != virtual[name]:
+            yield f"wrong signature hash for {cls}.{name}: got {dispatch[name]}, expected {virtual[name]}"
     proxies = set(re.findall(r'func _' + cls + r'_proxy(\w+)\s*\(', source))
     for kind, emitted, required in (("binding", bindings, expected),
                                     ("call", calls, expected),
-                                    ("dispatch", dispatch, virtual),
-                                    ("proxy", proxies, virtual)):
+                                    ("dispatch", dispatch.keys(), virtual.keys()),
+                                    ("proxy", proxies, virtual.keys())):
         for key in sorted(required ^ emitted):
             change = "missing" if key in required else "unexpected"
             yield f"{change} {kind} for {cls}.{key}"
@@ -54,7 +58,7 @@ def check_api(api, *directories):
             continue
         source = sources[0].read_text()
         expected = set()
-        virtual = set()
+        virtual = {}
         for method in entry.get("methods", []):
             # Independent of the generator's explicit list of reviewed pointer methods.
             if any("*" in arg["type"] and arg["type"] not in SUPPORTED_POINTERS
@@ -63,7 +67,7 @@ def check_api(api, *directories):
                 continue
             expected.add(method["name"])
             if method["is_virtual"]:
-                virtual.add(method["name"])
+                virtual[method["name"]] = method["hash"]
         methods += len(expected)
         callbacks += len(virtual)
         missing.extend(differences(cls, source, expected, virtual))
@@ -74,6 +78,14 @@ def check_api(api, *directories):
                 f"missing dispatch for {EDITOR}._get_menu_options"
             ]:
                 missing.append("The negative control for missing dispatch failed")
+            # A valid name and proxy must not mask a different method signature.
+            signature = virtual["_get_menu_options"]
+            wrong = signature ^ 1
+            broken = source.replace(f"guard hash == {signature} ", f"guard hash == {wrong} ", 1)
+            if list(differences(cls, broken, expected, virtual)) != [
+                f"wrong signature hash for {EDITOR}._get_menu_options: got {wrong}, expected {signature}"
+            ]:
+                missing.append("The negative control for a mismatched virtual hash failed")
     if excluded != 48:
         missing.append(f"Expected 48 reviewed pointer exclusions, found {excluded}")
     if missing:
@@ -138,7 +150,7 @@ def main():
             fixture.write_text(json.dumps(api))
             error = f"Cannot generate {EDITOR}._get_menu_options (data: {typename})"
             generate(binary, fixture, directory / str(index), filters=filters, error=error)
-        print("Typed dictionaries, missing dispatch and unsupported argument controls passed.")
+        print("Typed dictionaries, missing dispatch, wrong virtual hash and unsupported argument controls passed.")
 
 
 if __name__ == "__main__":
