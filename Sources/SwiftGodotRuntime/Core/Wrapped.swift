@@ -767,10 +767,7 @@ private let duplicateHandler = LockedState<(StringName, Object.Type) -> Void> { 
 func register<T: Object>(type name: StringName, parent: StringName, type: T.Type) {
     var nameContent = name.content
 
-    // The classdb_get_class_tag function is documented to return “a pointer uniquely identifying the given built-in class”. As of Godot 4.2.2, it also returns non-nil for types registered by extensions. If Godot is changed in the future to return nil for extension types, this will simply stop detecting duplicate class names. It won't break valid code.
-
-    let existingClassTag = gi.classdb_get_class_tag(&nameContent)
-    if existingClassTag != nil {
+    if ClassDB.classExists(class: name) {
         duplicateClassNameDetected(name, type)
         // Godot rejects the class, so initializing its @Callable methods and properties would
         // send registrations for a class this extension does not own. Do not record it as ours.
@@ -810,7 +807,7 @@ func register<T: Object>(type name: StringName, parent: StringName, type: T.Type
     info.class_userdata = retained.toOpaque()
     
     gi.classdb_register_extension_class(library, &nameContent, &parent.content, &info)
-    guard gi.classdb_get_class_tag(&nameContent) != nil else {
+    guard ClassDB.classExists(class: name) else {
         retained.release()
         return
     }
@@ -1033,7 +1030,7 @@ public func unregister<T: Object>(type: T.Type) {
     gi.classdb_unregister_extension_class(library, &name.content)
     // Godot can refuse to remove a parent with active children. Keep its Swift
     // type and documentation available until native removal actually succeeds.
-    guard gi.classdb_get_class_tag(&name.content) == nil else { return }
+    guard !ClassDB.classExists(class: name) else { return }
     userTypes.withLock { types in
         if types[typeStr]?.type === type && types[typeStr]?.library == owner {
             types.removeValue(forKey: typeStr)
@@ -1355,18 +1352,22 @@ public func isFrameworkWrapper(_ type: Wrapped.Type) -> Bool {
     String(describing: type) == type.godotClassName.description
 }
 
-private func matchesClassTag(_ handle: GodotNativeObjectPointer, _ type: Wrapped.Type) -> Bool {
-    // Retain the owner of the borrowed content for the entire tag lookup.
+private func matchesNativeClass(_ handle: GodotNativeObjectPointer, _ type: Wrapped.Type) -> Bool {
+    // Ask the native object before a Swift wrapper exists, using the generated method bind.
     let name = type.godotClassName
-    guard let tag = gi.classdb_get_class_tag(&name.content) else { return false }
-    return gi.object_cast_to(handle, tag) != nil
+    var matches = false
+    withUnsafePointer(to: &name.content) { argument in
+        var pointer: UnsafeRawPointer? = UnsafeRawPointer(argument)
+        gi.object_method_bind_ptrcall(Object.method_is_class, handle, &pointer, &matches)
+    }
+    return matches
 }
 
 private func matchesFrameworkType(_ type: Object.Type, className: String, handle: GodotNativeObjectPointer) -> Bool {
     guard isFrameworkWrapper(type) else { return false }
     let native = StringName(className)
     return ClassDB.isParentClass(native, inherits: type.godotClassName)
-        || (!ClassDB.classExists(class: native) && matchesClassTag(handle, type))
+        || (!ClassDB.classExists(class: native) && matchesNativeClass(handle, type))
 }
 
 private func releaseUnadoptedReturn<T: Object>(
@@ -1379,7 +1380,7 @@ private func releaseUnadoptedReturn<T: Object>(
         return
     }
     print("SwiftGodot: cannot wrap native class '\(className)' as \(requestedType)")
-    if requestedType is RefCounted.Type, matchesClassTag(nativeHandle, RefCounted.self) {
+    if requestedType is RefCounted.Type, matchesNativeClass(nativeHandle, RefCounted.self) {
         var shouldDestroy = false
         gi.object_method_bind_ptrcall(RefCounted.method_unreference, nativeHandle, nil, &shouldDestroy)
         if shouldDestroy {
@@ -2096,7 +2097,7 @@ struct CallableWrapper {
         let wrapperPtr = UnsafeMutablePointer<Self>.allocate(capacity: 1)
         wrapperPtr.initialize(to: Self(function: function, identity: identity))
 
-        var cci = GDExtensionCallableCustomInfo(
+        var cci = GDExtensionCallableCustomInfo2(
             callable_userdata: wrapperPtr,
             token: extensionInterface.getLibrary(),
             object_id: 0,
@@ -2106,14 +2107,16 @@ struct CallableWrapper {
             hash_func: nil,
             equal_func: nil,
             less_than_func: nil,
-            to_string_func: nil)
+            to_string_func: nil,
+            // The closure accepts a variable argument list and has no fixed arity.
+            get_argument_count_func: nil)
         if identity != nil {
             cci.hash_func = callableWrapperIdentityHash
             cci.equal_func = callableWrapperIdentityEqual
             cci.less_than_func = callableWrapperIdentityLessThan
         }
         var content: Callable.ContentType = Callable.zero
-        gi.callable_custom_create(&content, &cci);
+        gi.callable_custom_create2(&content, &cci)
         return content
     }
 }

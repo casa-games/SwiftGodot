@@ -332,9 +332,6 @@ func toCallErrorType(_ godotCallError: GDExtensionCallErrorType) -> CallErrorTyp
 }
 
 @_spi(SwiftGodotRuntimePrivate) public struct GodotInterface {
-    public let  mem_alloc: GDExtensionInterfaceMemAlloc
-    public let  mem_realloc: GDExtensionInterfaceMemRealloc
-    public let  mem_free: GDExtensionInterfaceMemFree
 
     public let  print_error: GDExtensionInterfacePrintError
     public let  print_error_with_message: GDExtensionInterfacePrintErrorWithMessage
@@ -350,7 +347,6 @@ func toCallErrorType(_ godotCallError: GDExtensionCallErrorType) -> CallErrorTyp
 
     public let  classdb_construct_object: GDExtensionInterfaceClassdbConstructObject
     public let  classdb_get_method_bind: GDExtensionInterfaceClassdbGetMethodBind
-    public let  classdb_get_class_tag: GDExtensionInterfaceClassdbGetClassTag
     public let  classdb_register_extension_class: GDExtensionInterfaceClassdbRegisterExtensionClass2
     public let  classdb_register_extension_class_signal: GDExtensionInterfaceClassdbRegisterExtensionClassSignal
     public let  classdb_register_extension_class_method: GDExtensionInterfaceClassdbRegisterExtensionClassMethod
@@ -367,7 +363,6 @@ func toCallErrorType(_ godotCallError: GDExtensionCallErrorType) -> CallErrorTyp
     public let  object_set_instance_binding: GDExtensionInterfaceObjectSetInstanceBinding
     public let  object_free_instance_binding: GDExtensionInterfaceObjectFreeInstanceBinding
     public let  object_get_class_name: GDExtensionInterfaceObjectGetClassName
-    public let  object_cast_to: GDExtensionInterfaceObjectCastTo
 
     public let  object_method_bind_ptrcall: GDExtensionInterfaceObjectMethodBindPtrcall
     public let  object_destroy: GDExtensionInterfaceObjectDestroy
@@ -468,7 +463,7 @@ func toCallErrorType(_ godotCallError: GDExtensionCallErrorType) -> CallErrorTyp
     public let  packed_vector4_array_operator_index: GDExtensionInterfacePackedVector4ArrayOperatorIndex?
     public let  packed_vector4_array_operator_index_const: GDExtensionInterfacePackedVector4ArrayOperatorIndexConst?
 
-    public let  callable_custom_create: GDExtensionInterfaceCallableCustomCreate
+    public let  callable_custom_create2: GDExtensionInterfaceCallableCustomCreate2
 
     public let  editor_add_plugin: GDExtensionInterfaceEditorAddPlugin
     public let  editor_remove_plugin: GDExtensionInterfaceEditorRemovePlugin
@@ -507,9 +502,6 @@ func loadGodotInterface(_ godotGetProcAddrPtr: GDExtensionInterfaceGetProcAddres
     }
 
     gi = GodotInterface(
-        mem_alloc: load("mem_alloc"),
-        mem_realloc: load("mem_realloc"),
-        mem_free: load("mem_free"),
 
         print_error: load("print_error"),
         print_error_with_message: load("print_error_with_message"),
@@ -526,7 +518,6 @@ func loadGodotInterface(_ godotGetProcAddrPtr: GDExtensionInterfaceGetProcAddres
 
         classdb_construct_object: load("classdb_construct_object"),
         classdb_get_method_bind: load("classdb_get_method_bind"),
-        classdb_get_class_tag: load("classdb_get_class_tag"),
 
         classdb_register_extension_class: load("classdb_register_extension_class2"),
         classdb_register_extension_class_signal: load("classdb_register_extension_class_signal"),
@@ -544,7 +535,6 @@ func loadGodotInterface(_ godotGetProcAddrPtr: GDExtensionInterfaceGetProcAddres
         object_set_instance_binding: load("object_set_instance_binding"),
         object_free_instance_binding: load("object_free_instance_binding"),
         object_get_class_name: load("object_get_class_name"),
-        object_cast_to: load("object_cast_to"),
         object_method_bind_ptrcall: load("object_method_bind_ptrcall"),
         object_destroy: load("object_destroy"),
 
@@ -612,7 +602,7 @@ func loadGodotInterface(_ godotGetProcAddrPtr: GDExtensionInterfaceGetProcAddres
         packed_vector4_array_operator_index: loadOptional("packed_vector4_array_operator_index"),
         packed_vector4_array_operator_index_const: loadOptional("packed_vector4_array_operator_index_const"),
 
-        callable_custom_create: load("callable_custom_create"),
+        callable_custom_create2: load("callable_custom_create2"),
         editor_add_plugin: load("editor_add_plugin"),
         editor_remove_plugin: load("editor_remove_plugin"),
 
