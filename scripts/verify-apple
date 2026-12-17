@@ -7,6 +7,15 @@ editor="${GODOT_BIN:-$(command -v godot || true)}"
     exit 1
 }
 export GODOT_BIN="$editor"
+case "${1:-}" in
+    "") ;;
+    --with-strict)
+        make -C ../GodotApple verify-strict
+        strict=$(make --no-print-directory -s -C ../GodotApple strict-path)
+        [[ -x "$strict" ]] || { echo "Missing verified strict editor" >&2; exit 1; }
+        ;;
+    *) echo "Usage: scripts/verify-apple [--with-strict]" >&2; exit 2 ;;
+esac
 python3 -IB -m unittest discover -s scripts -p 'test_*.py'
 scripts/check-engine-api --godot "$editor"
 out="${SWIFTGODOT_SCRATCH:-$PWD/.build}"
@@ -17,9 +26,21 @@ done
 swift test "${args[@]}" --no-parallel -Xswiftc -warnings-as-errors
 bin=$(swift build "${args[@]}" --show-bin-path)
 scripts/test-runner --runner "$bin/SwiftGodotTestRunner"
-env -u SWIFTGODOT_TEST_FILTER "$bin/SwiftGodotTestRunner" --bin-path "$bin"
 scripts/test-generator-coverage --generator "$bin/Generator" --plugin-outputs "$out/plugins/outputs"
-scripts/test-editor-bindings --bin-path "$bin" --godot "$editor"
-scripts/test-native-ownership --bin-path "$bin" --godot "$editor" --output-dir "$out/probes/ownership" --full
-scripts/test-signal-delivery --bin-path "$bin" --godot "$editor" --output-dir "$out/probes/signals" --full
-scripts/test-runtime-lifecycle --compile-from "$bin" --godot "$editor" --output-dir "$out/probes/lifecycle"
+
+# Run the same compiled extensions against both editors. Preserve each engine's
+# reports separately and never carry a filtered suite into verification.
+verify_runtime() {
+    local engine="$1" reports="$2"
+    echo "Checking runtime with $("$engine" --version)"
+    env -u SWIFTGODOT_TEST_FILTER GODOT_BIN="$engine" "$bin/SwiftGodotTestRunner" --bin-path "$bin"
+    scripts/test-editor-bindings --bin-path "$bin" --godot "$engine"
+    scripts/test-native-ownership --bin-path "$bin" --godot "$engine" --output-dir "$reports/ownership" --full
+    scripts/test-signal-delivery --bin-path "$bin" --godot "$engine" --output-dir "$reports/signals" --full
+    scripts/test-runtime-lifecycle --compile-from "$bin" --godot "$engine" --output-dir "$reports/lifecycle"
+}
+
+verify_runtime "$editor" "$out/probes"
+if [[ "${1:-}" == --with-strict ]]; then
+    verify_runtime "$strict" "$out/probes/strict"
+fi

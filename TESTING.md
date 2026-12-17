@@ -48,3 +48,24 @@ SWIFTGODOT_TEST_FILTER="SnappingTests.testSnapDouble" swift run SwiftGodotTestRu
 ```bash
 swift test
 ```
+
+## Verify the modern runtime against two engines
+
+Use the sibling GodotApple checkout to build the verification editor once.
+Repeat the build when its source or Apple compiler changes.
+
+```sh
+make -C ../GodotApple strict-editor
+make verify-modern
+```
+
+The second command checks the strict editor receipt and native resolver,
+then builds the bindings once. Both the official 4.8 editor and the local
+`deprecated=no` editor run the same engine, editor, ownership, signal and
+lifecycle tests. The official editor supplies the full API for generation.
+The strict editor deliberately exposes fewer classes. Reports from that
+second run live in `.build/probes/strict`. The cached-default lifecycle
+fixture intentionally retains one resource to exercise shutdown.
+
+This is a headless macOS comparison. The iOS host still uses the standard
+GodotApple archives and has its own simulator and unsigned device checks.

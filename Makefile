@@ -2,7 +2,7 @@
 JOBS ?= 4
 DOCS_OUTPUT ?= $(CURDIR)/.build/docs
 export PATH := $(CURDIR)/.build/tools:$(PATH)
-.PHONY: toolchain verify build-docs preview-docs
+.PHONY: toolchain verify verify-modern build-docs preview-docs
 
 toolchain:
 	@python3 -IB scripts/check_host.py
@@ -12,6 +12,9 @@ toolchain:
 
 verify: toolchain
 	JOBS=$(JOBS) scripts/verify-apple
+
+verify-modern: toolchain
+	JOBS=$(JOBS) scripts/verify-apple --with-strict
 
 build-docs: toolchain
 	scripts/with-docs swift package --jobs $(JOBS) --force-resolved-versions --allow-writing-to-directory "$(DOCS_OUTPUT)" generate-documentation --target SwiftGodot --output-path "$(DOCS_OUTPUT)" --warnings-as-errors
