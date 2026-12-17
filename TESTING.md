@@ -2,6 +2,15 @@
 
 Run `make verify` for the locked suite on Apple silicon. Select Godot 4.8 stable using GODOT_BIN or an executable named godot on PATH. Run `make build-docs` to check the separate documentation dependencies.
 
+Before compiling Swift, `make verify` checks the generator's class API and every
+required and optional import in the runtime's `GodotInterface` initializer.
+Run `scripts/check-engine-api --godot /path/to/godot` for just these checks.
+The same official editor exports `extension_api.json` and
+`gdextension_interface.json` in a temporary directory. Keep imports as literal
+`load` or `loadOptional` calls in `Sources/SwiftGodotRuntime/EntryPoint.swift`.
+Both forms must name a current function in the pinned editor. An optional
+function can still be unavailable in a particular host at runtime.
+
 The runner registers the fixture in an isolated cache before the editor import. Both processes must complete normally. The controls in `scripts/test-runner` exercise invalid setups, stale or malformed results, and abnormal exits. Some individual test bodies intentionally exercise invalid Godot calls. Inspect unexpected diagnostics separately.
 
 Local verification is the release check. The optional GitHub Actions job is manual.

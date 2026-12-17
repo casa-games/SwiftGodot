@@ -7,7 +7,7 @@ editor="${GODOT_BIN:-$(command -v godot || true)}"
     exit 1
 }
 export GODOT_BIN="$editor"
-python3 -IB -m unittest discover -s scripts -p test_host.py
+python3 -IB -m unittest discover -s scripts -p 'test_*.py'
 scripts/check-engine-api --godot "$editor"
 out="${SWIFTGODOT_SCRATCH:-$PWD/.build}"
 args=(--scratch-path "$out" --force-resolved-versions --jobs "${JOBS:-4}")
