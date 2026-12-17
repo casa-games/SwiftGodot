@@ -10,7 +10,7 @@
 //
 
 import Foundation
-import SwiftGodot
+@_spi(SwiftGodotRuntimePrivate) import SwiftGodot
 
 // MARK: - Variant arguments and enum returns
 
@@ -103,10 +103,17 @@ private final class RecordingLogger: Logger {
 /// enum marshaled through `rawValue` from one marshaled through its in-memory representation.
 @Godot
 private final class CachedTextServer: TextServerExtension {
+    var glyphOversampling: [Double] = []
     var spanMeta: Variant? = Variant(0)
     var sizeCacheList = TypedArray<Vector2i>()
     var lastInlineAlign: InlineAlignment?
     var lastObjectKey: Variant?
+
+    override func _fontDrawGlyph(
+        fontRid: RID, canvas: RID, size: Int, pos: Vector2, index: Int, color: Color, oversampling: Double
+    ) {
+        glyphOversampling.append(oversampling)
+    }
 
     override func _shapedGetSpanMeta(shaped: RID, index: Int) -> Variant? {
         return spanMeta
@@ -132,6 +139,21 @@ final class VirtualMethodMarshalingTests {
             RecordingLogger.self,
             CachedTextServer.self,
         ]
+    }
+
+    /// Godot 4.8 can query both the current and compatibility signatures for
+    /// this method. Only the current one has a seventh (oversampling) argument.
+    public func testGlyphDispatcherRejectsSixArgumentCompatibilityHash() {
+        let method: StringName = "_font_draw_glyph"
+        guard CachedTextServer.getVirtualDispatcher(name: method, hash: 309868464) == nil else {
+            fail("A six-argument call would read a nonexistent seventh argument")
+            return
+        }
+        assertNotNil(CachedTextServer.getVirtualDispatcher(name: method, hash: 404525066))
+
+        let server = CachedTextServer()
+        server.fontDrawGlyph(fontRid: RID(), canvas: RID(), size: 12, pos: Vector2(), index: 3, oversampling: 1.5)
+        assertEqual(server.glyphOversampling, [1.5], "Exactly one call must receive the seventh argument")
     }
 
     // MARK: Variant arguments
