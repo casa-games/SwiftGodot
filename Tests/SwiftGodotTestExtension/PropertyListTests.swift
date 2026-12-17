@@ -51,10 +51,49 @@ class TestPropList: Node {
     }
 }
 
+@Godot
+private final class VariablePropertyList: RefCounted {
+    var limits: [Int] = []
+
+    override func _getPropertyList() -> [PropInfo]? {
+        limits.enumerated().map { index, limit in
+            PropInfo(
+                propertyType: .int,
+                propertyName: StringName("probe_\(index)"),
+                className: "",
+                hint: .range,
+                hintStr: GString("0,\(limit)"),
+                usage: .default
+            )
+        }
+    }
+}
+
 @SwiftGodotTestSuite
 final class PropertyListTests {
     public static var registeredTypes: [Object.Type] {
-        return [TestPropList.self]
+        return [TestPropList.self, VariablePropertyList.self]
+    }
+
+    /// Each request owns a separate native list. Godot's returned snapshot must
+    /// survive the free callback and later requests of different sizes.
+    public func testCountedPropertyListSnapshots() {
+        func entries(_ properties: TypedArray<VariantDictionary>) -> [String] {
+            properties.compactMap { property in
+                guard let name = String.fromVariant(property["name"]), name.hasPrefix("probe_") else { return nil }
+                return name + "=" + (String.fromVariant(property["hint_string"]) ?? "")
+            }
+        }
+
+        let object = VariablePropertyList()
+        assertEqual(entries(object.getPropertyList()), [])
+        object.limits = [3, 5, 7]
+        let snapshot = object.getPropertyList()
+        object.limits = [11]
+        assertEqual(entries(object.getPropertyList()), ["probe_0=0,11"])
+        object.limits = []
+        assertEqual(entries(object.getPropertyList()), [])
+        assertEqual(entries(snapshot), ["probe_0=0,3", "probe_1=0,5", "probe_2=0,7"])
     }
 
     public func testSpecialHandled() {

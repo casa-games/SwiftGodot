@@ -4,6 +4,45 @@ This source fork starts at [SwiftGodot 4.8, commit 3a4b608](https://github.com/m
 
 [The Cafecito Games Swift 6 migration](https://github.com/cafecito-games/SwiftGodot/commit/c12e61bd58b7f15bd462ad7966ddd7a3e85de788) informed generator serialization, Sendable option sets and the JSON coding key change. This fork extends the upstream executor and wrapper ownership rules for the 4.8 API. See [LICENSE](LICENSE) for the upstream license.
 
+## Migration to the Godot 4.8 interface
+
+This branch follows [Miguel de Icaza’s interface plan](https://github.com/migueldeicaza/SwiftGodot/issues/810).
+Rebuild the generator, extension and every source consumer together. The host
+and extensions must share one copy of the runtime. The minimum version in
+extension descriptors is 4.8. Older Swift bindings and generated sources are
+incompatible with the new callbacks.
+
+- Construct a class with its normal initializer. Move custom arguments to a
+  factory as in [Custom Types](Sources/SwiftGodot/SwiftGodot.docc/CustomTypes.md).
+  The partial construction helper `InitContext.createObject` was removed.
+- `classdb_construct_object3` returns an owned reference for a `RefCounted`.
+  The wrapper adopts that reference. When Godot creates a registered Swift
+  class, `CreateInstance3` must also transfer one reference to ClassDB. The
+  constructor can safely create and release a temporary Variant. The runtime
+  delivers post-initialization only after the Swift initializer returns and
+  honors the engine’s request to defer it.
+- `bindScriptInstance(ofType:to:)` now returns an optional. Check for nil
+  when the type is unregistered, incompatible or conflicts with an existing
+  script. Reattaching the same script returns the same wrapper. A replacement
+  takes over a framework wrapper’s reference and invalidates the old wrapper.
+- If you override the low-level virtual lookup SPI, add the `hash: UInt32`
+  parameter and forward it to the superclass. A callback must match the
+  method name and signature. A compatibility overload with different
+  arguments must return nil. Ordinary Swift overrides are unchanged.
+- Rebuild manual GDExtension consumers with `GDExtensionClassCreationInfo6`
+  and the counted property-list cleanup callback. The registry owns callback
+  data while a class remains registered. Optional Callable argument counts
+  remain unspecified for variadic Swift closures.
+- Custom hosts can drop the old `ExtensionInterface.initClass(type:)` hook.
+  Each successful registration now owns its initialization state and method
+  callbacks. Register manual methods after the class, in its owning library.
+  Removing that class releases captured closures. Reloading the same Swift
+  type registers its methods again without disturbing sibling classes.
+
+See [two-engine verification](TESTING.md#verify-the-modern-runtime-against-two-engines)
+for the release comparison. Re-run it whenever the generated API, native
+interface, generator or lifetime rules change.
+
 ## Use the local source
 
 Keep SwiftGodot, SwiftGodotKit and GodotApple as sibling checkouts. GodotApple builds the engine. This package builds the language bindings. An application and its host should both resolve this same package identity. Remove any parallel dependency on a binary SwiftGodot distribution before switching the app to source.
@@ -54,7 +93,7 @@ The generator rejects unexpected argument types. Its explicit native-pointer exc
 
 ## Verification on Apple silicon
 
-Use `make verify` for the locked suite. For individual checks, use Swift 6.4.2 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
+Use `make verify` for the locked suite. For individual checks, use Swift 6.4.4 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
 
 ```sh
 set -eu
@@ -87,4 +126,4 @@ check_runtime trait-release -c release --traits with_multi_process --scratch-pat
 
 Use [the shared-runtime fixtures](Tests/RuntimeLifecycle/README.md) for two extensions sharing one runtime and the deliberately retained default resource. Keep this diagnostic fixture separate from the zero-leak ownership gate. Some [headless engine tests](TESTING.md) intentionally emit errors for invalid inputs. Check the failure count and verbose shutdown output separately.
 
-Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.2 optimizer path that the simulator Debug build misses.
+Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.4 optimizer path that the simulator Debug build misses.

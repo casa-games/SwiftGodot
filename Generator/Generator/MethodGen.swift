@@ -499,7 +499,7 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     let documentationVisibilityAttribute: String?
     if let methodHash = method.optionalHash {
         // Wrapped needs these bindings while managing native handles without a live wrapper.
-        let runtimeBinding = (className == "Object" && bindName == "method_get_class")
+        let runtimeBinding = (className == "Object" && ["method_get_class", "method_is_class"].contains(bindName))
             || (className == "RefCounted" && ["method_unreference", "method_get_reference_count"].contains(bindName))
         let staticVarVisibility = runtimeBinding ? "" : "fileprivate"
         switch generatedMethodKind {

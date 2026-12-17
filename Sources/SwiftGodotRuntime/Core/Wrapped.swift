@@ -65,17 +65,22 @@ enum InitOrigin {
     /// into Swift to materialize the wrapper and user instance.
     case gdscript
 
+    /// The detached wrapper's native reference moved to this script instance.
+    case transferred
+
+    /// The editor cleared the old binding without transferring a new reference.
+    case recreated
+
     /// Swift is adopting a raw pointer to an object that this runtime did not create,
     /// through `init(nativeHandle:)`.
     ///
-    /// This is `.swift` as far as reference counting goes - that API has always taken the
-    /// initial reference on a `RefCounted` adopted this way - but not as far as instance
-    /// bindings go, which is why it is a case of its own.  See ``constructedHere``.
+    /// A raw handle keeps its original initRef() contract. New objects created
+    /// with classdb_construct_object3 already carry the first reference.
     case adoptedHandle
 }
 
 extension InitOrigin {
-    /// Whether this runtime created the native object, and may therefore claim it with
+    /// Whether this runtime installs the extension instance and may claim it with
     /// `object_set_instance_binding`.
     ///
     /// Godot reserves that call for the extension that creates the object: it writes the
@@ -88,19 +93,9 @@ extension InitOrigin {
     /// other as far as bindings are concerned.
     var constructedHere: Bool {
         switch self {
-        case .swift, .gdscript:
+        case .swift, .gdscript, .recreated:
             return true
-        case .godot, .adoptedHandle:
-            return false
-        }
-    }
-
-    /// Whether a `RefCounted` wrapper built with this origin takes the initial reference.
-    var takesInitialReference: Bool {
-        switch self {
-        case .swift, .gdscript, .adoptedHandle:
-            return true
-        case .godot:
+        case .godot, .adoptedHandle, .transferred:
             return false
         }
     }
@@ -113,16 +108,6 @@ public typealias GodotNativeObjectPointer = UnsafeMutableRawPointer
 public struct InitContext {
     let handle: GodotNativeObjectPointer
     let origin: InitOrigin
-
-    /// Creates a new object of the specified className and returns an InitContext that you can
-    /// use to call your constructor
-    public static func createObject(className: StringName) -> InitContext? {
-        let copy = className
-        guard let nativeHandle = gi.classdb_construct_object(&copy.content) else {
-            return nil
-        }
-        return InitContext(handle: nativeHandle, origin: .swift)
-    }
 }
 
 ///
@@ -246,7 +231,7 @@ open class Wrapped: Equatable, Identifiable, Hashable {
     public static func attemptToUseObjectFreedByGodot() {
         fatalError ("Wrapped.handle was nil, which indicates the object was cleared by Godot")
     }
-    @_spi(SwiftGodotRuntimePrivate) open class func getVirtualDispatcher(name: StringName) ->  GDExtensionClassCallVirtual? {
+    @_spi(SwiftGodotRuntimePrivate) open class func getVirtualDispatcher(name: StringName, hash: UInt32) ->  GDExtensionClassCallVirtual? {
         pd ("SWARN: getVirtualDispatcher (\"\(name)\") reached Wrapped on class \(self)")
         return nil
     }
@@ -515,9 +500,6 @@ open class Wrapped: Equatable, Identifiable, Hashable {
     /// ``RefCounted`` objects are destroyed automatically when the last reference
     /// is gone, so it is not necessary to call ``free`` on those.
     public func free() {
-        // Ask ClassDB rather than Object.is_class: the latter's signature changed in
-        // Godot 4.7 (String to StringName), so its 4.7 method bind does not exist on
-        // older engines, while is_parent_class has been stable across 4.x.
         if let handle, ClassDB.isParentClass(StringName(objectClassName(handle)), inherits: "Node") {
             print ("SwiftGodot: Cannot call free() on Nodes; queueFree() should be used instead.")
             return
@@ -555,14 +537,16 @@ open class Wrapped: Equatable, Identifiable, Hashable {
 }
 
 /// We can't simply extend `Wrapped`, because `convenience init` do not keep polymorphic `Self`.
-public extension _GodotBridgeable where Self: Wrapped {
+public extension _GodotBridgeable where Self: Object {
     /// Initialize a new object.
     init() {
-        guard let nativeHandle = gi.classdb_construct_object(&Self.godotClassName.content) else {
+        guard let nativeHandle = gi.classdb_construct_object3(&Self.godotClassName.content) else {
             fatalError("SWIFT: It was not possible to construct a \(Self.godotClassName.description)")
         }
        
         self.init(InitContext(handle: nativeHandle, origin: .swift))
+        // Let the most-derived Swift initializer finish before entering user code.
+        notification(what: Int32(Object.notificationPostinitialize))
     }
     
     /// Delicate API.
@@ -580,16 +564,21 @@ func bindSwiftObject(_ object: some Wrapped, _ context: InitContext) {
 
     var callbacks: GDExtensionInstanceBindingCallbacks = Wrapped.bindingCallback
 
-    if let refCounted = object as? RefCounted, refCounted.getReferenceCount() < 1 {
-        fatalError ("Attempting to create a RefCounted wrapper to an object that is not referenced")
+    // bindingCreate returns only a pointer. Keep that wrapper strong until
+    // getOrInitSwiftObject can take it. Direct creation already has a Swift
+    // owner and construct_object3 no longer causes a compensating unreference.
+    let count = (object as? RefCounted)?.getReferenceCount()
+    if let count, count < 1 {
+        fatalError("Attempting to wrap an unreferenced RefCounted")
     }
+    let strong = context.origin == .godot || count != 1
 
     // Godot can keep objects alive even after our last wrapper has died. When it does, it still has that wrapper's
     // reference as its binding. Therefore, we need to reuse that binding. (see `WrappedReference.rebind`).
     var reboundDeadUserType = false
     let reference: WrappedReference = tableLock.withLock {
         guard let handle = object.handle else {
-            return WrappedReference(object, strong: true)
+            return WrappedReference(object, strong: strong)
         }
         // Read the entry directly from the global table. A local copy of the dictionary makes the
         // insert below copy all the storage (copy-on-write).
@@ -598,10 +587,10 @@ func bindSwiftObject(_ object: some Wrapped, _ context: InitContext) {
             if !frameworkType {
                 reboundDeadUserType = true
             }
-            existing.rebind(object, strong: true)
+            existing.rebind(object, strong: strong)
             return existing
         }
-        let reference = WrappedReference(object, strong: true)
+        let reference = WrappedReference(object, strong: strong)
         if frameworkType {
             liveFrameworkObjects[handle] = reference
         } else {
@@ -626,7 +615,7 @@ func bindSwiftObject(_ object: some Wrapped, _ context: InitContext) {
 
     if context.origin.constructedHere {
         gi.object_set_instance_binding(context.handle, extensionInterface.getLibrary(), unmanaged.toOpaque(), &callbacks)
-    } else if context.origin == .adoptedHandle {
+    } else if context.origin != .godot {
         // Someone else's object: record the wrapper in this runtime's own binding slot.  The
         // `.godot` origin does not come through here - that wrapper is built inside
         // `bindingCreate`, which the engine is calling from `object_get_instance_binding`, and
@@ -744,7 +733,49 @@ func liveWrappedReference(for nativeHandle: GodotNativeObjectPointer) -> Wrapped
     }
 }
 
-private let userTypes = LockedState<[String: Object.Type]>([:])
+/// The registry owns the callback data until native unregistration succeeds.
+/// ClassDB borrows this pointer, including during registration and removal.
+private final class UserRegistration {
+    let type: Object.Type
+    let library: OpaquePointer
+    var initialized = false
+    var methods: [BridgedFunctionInfo] = []
+
+    init(type: Object.Type, library: OpaquePointer) {
+        self.type = type
+        self.library = library
+    }
+
+    static func registeredType(_ data: UnsafeMutableRawPointer?) -> Object.Type? {
+        guard let data else { return nil }
+        return Unmanaged<UserRegistration>.fromOpaque(data).takeUnretainedValue().type
+    }
+}
+
+private let userTypes = LockedState<[String: UserRegistration]>([:])
+
+/// Macro-generated initializers also visit their superclass. Run each once per
+/// successful registration, even when dyld keeps the Swift type across reloads.
+public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
+    let key = String(describing: type)
+    return userTypes.withLock { types in
+        guard let registration = types[key], registration.type === type,
+              !registration.initialized else { return false }
+        registration.initialized = true
+        return true
+    }
+}
+
+/// Godot borrows method userdata until the owning class is removed.
+func retainMethod(_ method: BridgedFunctionInfo, for name: StringName) -> UnsafeMutableRawPointer? {
+    let key = name.description
+    let owner = OpaquePointer(extensionInterface.getLibrary())
+    return userTypes.withLock { types in
+        guard let registration = types[key], registration.library == owner else { return nil }
+        registration.methods.append(method)
+        return Unmanaged.passUnretained(method).toOpaque()
+    }
+}
 
 @_spi(SwiftGodotRuntimePrivate) public
 var duplicateClassNameDetected: (_ name: StringName, _ type: Object.Type) -> Void {
@@ -762,27 +793,20 @@ private let duplicateHandler = LockedState<(StringName, Object.Type) -> Void> { 
 func register<T: Object>(type name: StringName, parent: StringName, type: T.Type) {
     var nameContent = name.content
 
-    // The classdb_get_class_tag function is documented to return “a pointer uniquely identifying the given built-in class”. As of Godot 4.2.2, it also returns non-nil for types registered by extensions. If Godot is changed in the future to return nil for extension types, this will simply stop detecting duplicate class names. It won't break valid code.
-
-    let existingClassTag = gi.classdb_get_class_tag(&nameContent)
-    if existingClassTag != nil {
+    if ClassDB.classExists(class: name) {
         duplicateClassNameDetected(name, type)
         // Godot rejects the class, so initializing its @Callable methods and properties would
         // send registrations for a class this extension does not own. Do not record it as ours.
         return
     }
 
-    func getVirtual(_ userData: UnsafeMutableRawPointer?, _ name: GDExtensionConstStringNamePtr?) ->  GDExtensionClassCallVirtual? {
-        let typeAny = Unmanaged<AnyObject>.fromOpaque(userData!).takeUnretainedValue()
-        guard let type  = typeAny as? Object.Type else {
-            pd ("The wrapped value did not contain a type: \(typeAny)")
-            return nil
-        }
-        return type.getVirtualDispatcher(name: StringName (fromPtr: name))
+    func getVirtual(_ userData: UnsafeMutableRawPointer?, _ name: GDExtensionConstStringNamePtr?, _ hash: UInt32) -> GDExtensionClassCallVirtual? {
+        guard let type = UserRegistration.registeredType(userData), let name else { return nil }
+        return type.getVirtualDispatcher(name: StringName(fromPtr: name), hash: hash)
     }
     
-    var info = GDExtensionClassCreationInfo2 ()
-    info.create_instance_func = createFunc(_:)
+    var info = GDExtensionClassCreationInfo6()
+    info.create_instance_func = createFunc
     info.free_instance_func = freeFunc(_:_:)
     info.get_virtual_func = getVirtual
     info.notification_func = notificationFunc
@@ -800,19 +824,27 @@ func register<T: Object>(type name: StringName, parent: StringName, type: T.Type
     // `#initSwiftExtension(types:)` and the entry-point generator do - `T` binds to the array's
     // static element type, so `T.self` would record every class as `Object`.
     let key = name.description
-    userTypes.withLock { $0[key] = type }
-
-    
-    let retained = Unmanaged<AnyObject>.passRetained(type as AnyObject)
-    info.class_userdata = retained.toOpaque()
-    
-    gi.classdb_register_extension_class(extensionInterface.getLibrary(), &nameContent, &parent.content, &info)
+    let library = extensionInterface.getLibrary()
+    let registration = UserRegistration(type: type, library: OpaquePointer(library))
+    info.class_userdata = Unmanaged.passUnretained(registration).toOpaque()
+    withExtendedLifetime(registration) {
+        gi.classdb_register_extension_class6(library, &nameContent, &parent.content, &info)
+    }
+    guard ClassDB.classExists(class: name) else { return }
+    userTypes.withLock { $0[key] = registration }
     EditorInterop.loadClassDocumentation(name: name.description, type: type)
-    if var extensionInterface {
-        if extensionInterface.classDBReady {
+    if var interface = extensionInterface {
+        if interface.classDBReady {
             _ = type.classInitializer
         } else {
-            extensionInterface.pendingInitializers.append({ _ = type.classInitializer })
+            interface.pendingInitializers.append { [weak registration] in
+                guard let registration, userTypes.withLock({ $0[key] === registration }) else { return }
+                // Another library can reach the scene level first.
+                let previous = extensionInterface.getLibrary()
+                extensionInterface.setLibrary(UnsafeMutableRawPointer(registration.library))
+                defer { extensionInterface.setLibrary(previous) }
+                _ = type.classInitializer
+            }
         }
     }
 }
@@ -1015,10 +1047,24 @@ public func _registerEnumIfPossible<T>(_ type: T.Type) {
 public func unregister<T: Object>(type: T.Type) {
     let typeStr = String (describing: type)
     let name = StringName (typeStr)
+    let library = extensionInterface.getLibrary()
+    let owner = OpaquePointer(library)
+    // Duplicate, rejected and foreign registrations have no teardown work here.
+    guard let record = userTypes.withLock({ $0[typeStr] }),
+          record.type === type, record.library == owner else { return }
+
     pd ("Unregistering \(typeStr)")
-    EditorInterop.forgetClassDocumentation(name: typeStr)
-    withUnsafePointer (to: &name.content) { namePtr in
-        gi.classdb_unregister_extension_class(extensionInterface.getLibrary(), namePtr)
+    gi.classdb_unregister_extension_class(library, &name.content)
+    // Godot can refuse to remove a parent with active children. Keep its Swift
+    // type and documentation available until native removal actually succeeds.
+    guard !ClassDB.classExists(class: name) else { return }
+    // Releasing a captured closure can call SwiftGodot again. Keep the record
+    // alive through removal so arbitrary user code runs outside the lock.
+    withExtendedLifetime(record) {
+        userTypes.withLock { types in
+            if types[typeStr] === record { types.removeValue(forKey: typeStr) }
+        }
+        EditorInterop.forgetClassDocumentation(name: typeStr)
     }
 }
 
@@ -1335,18 +1381,22 @@ public func isFrameworkWrapper(_ type: Wrapped.Type) -> Bool {
     String(describing: type) == type.godotClassName.description
 }
 
-private func matchesClassTag(_ handle: GodotNativeObjectPointer, _ type: Wrapped.Type) -> Bool {
-    // Retain the owner of the borrowed content for the entire tag lookup.
+private func matchesNativeClass(_ handle: GodotNativeObjectPointer, _ type: Wrapped.Type) -> Bool {
+    // Ask the native object before a Swift wrapper exists, using the generated method bind.
     let name = type.godotClassName
-    guard let tag = gi.classdb_get_class_tag(&name.content) else { return false }
-    return gi.object_cast_to(handle, tag) != nil
+    var matches = false
+    withUnsafePointer(to: &name.content) { argument in
+        var pointer: UnsafeRawPointer? = UnsafeRawPointer(argument)
+        gi.object_method_bind_ptrcall(Object.method_is_class, handle, &pointer, &matches)
+    }
+    return matches
 }
 
 private func matchesFrameworkType(_ type: Object.Type, className: String, handle: GodotNativeObjectPointer) -> Bool {
     guard isFrameworkWrapper(type) else { return false }
     let native = StringName(className)
     return ClassDB.isParentClass(native, inherits: type.godotClassName)
-        || (!ClassDB.classExists(class: native) && matchesClassTag(handle, type))
+        || (!ClassDB.classExists(class: native) && matchesNativeClass(handle, type))
 }
 
 private func releaseUnadoptedReturn<T: Object>(
@@ -1359,7 +1409,7 @@ private func releaseUnadoptedReturn<T: Object>(
         return
     }
     print("SwiftGodot: cannot wrap native class '\(className)' as \(requestedType)")
-    if requestedType is RefCounted.Type, matchesClassTag(nativeHandle, RefCounted.self) {
+    if requestedType is RefCounted.Type, matchesNativeClass(nativeHandle, RefCounted.self) {
         var shouldDestroy = false
         gi.object_method_bind_ptrcall(RefCounted.method_unreference, nativeHandle, nil, &shouldDestroy)
         if shouldDestroy {
@@ -1481,81 +1531,34 @@ func unreferenceFunc(_ userData: UnsafeMutableRawPointer) {
     fatalError()
 }
 
-///
-/// This one is invoked by Godot when an instance of one of our types is created, and we need
-/// to instantiate it.   Notice that this is different that direct instantiation from our API
-func createFunc(_ userData: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
-    //print ("SWIFT: Creating object userData:\(String(describing: userData))")
-    guard let userData else {
-        print ("SwiftGodot.createFunc: Got a nil userData")
-        return nil
-    }
-    
-    let typeAny = Unmanaged<AnyObject>.fromOpaque(userData).takeUnretainedValue()
-    guard let type  = typeAny as? Wrapped.Type else {
-        print ("SwiftGodot.createFunc: The wrapped value did not contain a type: \(typeAny)")
-        return nil
-    }
-    
-    guard let handle = gi.classdb_construct_object(&type.godotClassName.content) else {
-        fatalError("SWIFT: It was not possible to construct a \(type.godotClassName.description)")
+/// Called by ClassDB when the engine constructs a registered Swift class.
+func createFunc(_ userData: UnsafeMutableRawPointer?, _ notifyPostinitialize: GDExtensionBool) -> GodotNativeObjectPointer? {
+    guard let type = UserRegistration.registeredType(userData),
+          let handle = gi.classdb_construct_object3(&type.godotClassName.content) else { return nil }
+
+    let object = type.init(InitContext(handle: handle, origin: .gdscript))
+    if notifyPostinitialize != 0 {
+        object.notification(what: Int32(Object.notificationPostinitialize))
     }
 
-    #if SWIFTGODOT_WITH_MULTI_PROCESS
-    let object = type.init(InitContext(handle: handle, origin: .gdscript))
-    object.wrapper?.strongify()
-    #else
-    let object = type.init(InitContext(handle: handle, origin: .gdscript))
-    
-    // We are the createFunc, and we have no other owner to this object but ourselves
-    // we need to make this a strong reference, or it dies before we return
-    guard let wrapper = object.wrapper else {
-        fatalError("SwiftGodot.createFunc: wrapper should have been created during binding")
+    // construct_object3 supplies the wrapper's reference. CreateInstance3 must
+    // also hand ClassDB its own reference. Godot may convert that one into a
+    // pending initial reference for GDScript via deinit_ref() on return.
+    if let resource = object as? RefCounted, !resource.reference() {
+        fatalError("Cannot retain a newly constructed RefCounted")
     }
-    
+    guard let wrapper = object.wrapper else {
+        fatalError("SwiftGodot.createFunc: missing instance binding")
+    }
     wrapper.strongify()
-    #endif
-    
     return handle
 }
 
 func recreateFunc(_ userData: UnsafeMutableRawPointer?, godotObjectHandle: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
-    //print ("SWIFT: Recreate object userData:\(String(describing: userData))")
-    guard let userData else {
-        print ("Got a nil userData")
-        return nil
-    }
-    
-    guard let godotObjectHandle else {
-        return nil
-    }
-    
-    let typeAny = Unmanaged<AnyObject>.fromOpaque(userData).takeUnretainedValue()
-    guard let type  = typeAny as? Wrapped.Type else {
-        print ("SwiftGodot.recreateFunc: The wrapped value did not contain a type: \(typeAny)")
-        return nil
-    }
-    #if SWIFTGODOT_WITH_MULTI_PROCESS
-    let object = type.init(InitContext(handle: godotObjectHandle, origin: .gdscript))
+    guard let type = UserRegistration.registeredType(userData), let godotObjectHandle else { return nil }
+    let object = type.init(InitContext(handle: godotObjectHandle, origin: .recreated))
     guard let wrapper = object.wrapper else { return nil }
-    wrapper.strongify()
-    #else
-    let object = type.init(InitContext(handle: godotObjectHandle, origin: .gdscript))
 
-    // Just like in createFunc
-    // we need to make this a strong reference, or it dies before we return
-    guard let wrapper = object.wrapper else {
-        fatalError("SwiftGodot.recreateFunc: wrapper should have been created during binding")
-    }
-
-    wrapper.strongify()
-    #endif
-
-    // `create_instance_func` and `recreate_instance_func` do NOT return the same thing:
-    //
-    //   GDExtensionObjectPtr        (*GDExtensionClassCreateInstance)(void *userdata);
-    //   GDExtensionClassInstancePtr (*GDExtensionClassRecreateInstance)(void *userdata, GDExtensionObjectPtr);
-    //
     // Create returns the Godot object.  Recreate returns the *instance data*, which Godot assigns
     // straight to `_extension_instance` (`Object::reset_internal_extension`).  Every callback in
     // this file - `notificationFunc`, `validatePropertyFunc`, `freeFunc`, the virtual dispatchers -
@@ -1577,18 +1580,8 @@ func recreateFunc(_ userData: UnsafeMutableRawPointer?, godotObjectHandle: Unsaf
 // This is invoked to release any Subtyped objects we created
 //
 func freeFunc (_ userData: UnsafeMutableRawPointer?, _ objectHandle: UnsafeMutableRawPointer?) {
-//    #if true
-//    // Just needed for debugging
-//    let typeAny = Unmanaged<AnyObject>.fromOpaque(userData!).takeUnretainedValue()
-//    guard let type  = typeAny as? Wrapped.Type else {
-//        print ("SWIFT: FreeFunc wrapped value did not contain a type: \(typeAny)")
-//        return
-//    }
-//    print ("SWIFT: Destroying object, userData: \(typeAny) objectHandle: \(objectHandle)")
-//    #endif
-
     guard let objectHandle else { return }
-    // Release the unmanaged reference that was retained in bindGodotInstance()
+    // Balance the instance data retained in bindSwiftObject.
     Unmanaged<WrappedReference>.fromOpaque(objectHandle).release()
 }
 
@@ -1687,6 +1680,8 @@ fileprivate final class NativePropertyList {
         _ = buffer.initialize(from: properties.lazy.map { $0.1 })
     }
 
+    var count: Int { buffer.count }
+
     var pointer: UnsafePointer<GDExtensionPropertyInfo> {
         UnsafePointer(buffer.baseAddress!)
     }
@@ -1708,10 +1703,13 @@ func propertyListFunc(ptr: UnsafeMutableRawPointer?, countPtr: UnsafeMutablePoin
     return list.pointer
 }
 
-func propertyListFreeFunc(ptr: UnsafeMutableRawPointer?, list: UnsafePointer<GDExtensionPropertyInfo>?) {
+func propertyListFreeFunc(ptr: UnsafeMutableRawPointer?, list: UnsafePointer<GDExtensionPropertyInfo>?, count: UInt32) {
     guard let ptr, let list else { return }
     let original = Unmanaged<WrappedReference>.fromOpaque(ptr).takeUnretainedValue()
-    original.value?.propertyLists.removeValue(forKey: list)
+    guard let owned = original.value?.propertyLists.removeValue(forKey: list) else { return }
+    // The allocation owns the borrowed strings too. Release the actual buffer
+    // even if the engine ever returns an inconsistent size.
+    assert(owned.count == Int(count), "Mismatched extension property list count")
 }
 
 /// Allows subclasses to override the behavior of `propertyCanRevert()` via our own `_propertyCanRevert()` function.
@@ -2076,7 +2074,7 @@ struct CallableWrapper {
         let wrapperPtr = UnsafeMutablePointer<Self>.allocate(capacity: 1)
         wrapperPtr.initialize(to: Self(function: function, identity: identity))
 
-        var cci = GDExtensionCallableCustomInfo(
+        var cci = GDExtensionCallableCustomInfo2(
             callable_userdata: wrapperPtr,
             token: extensionInterface.getLibrary(),
             object_id: 0,
@@ -2086,14 +2084,16 @@ struct CallableWrapper {
             hash_func: nil,
             equal_func: nil,
             less_than_func: nil,
-            to_string_func: nil)
+            to_string_func: nil,
+            // The closure accepts a variable argument list and has no fixed arity.
+            get_argument_count_func: nil)
         if identity != nil {
             cci.hash_func = callableWrapperIdentityHash
             cci.equal_func = callableWrapperIdentityEqual
             cci.less_than_func = callableWrapperIdentityLessThan
         }
         var content: Callable.ContentType = Callable.zero
-        gi.callable_custom_create(&content, &cci);
+        gi.callable_custom_create2(&content, &cci)
         return content
     }
 }
@@ -2155,7 +2155,7 @@ fileprivate func lookupGodotType(named className: String) -> AnyClass? {
 }
 /// Find existing Godot or User `Wrapped.Type` having a `className`
 func typeOfClass(named className: String) -> Object.Type? {
-    if let userType = userTypes.withLock({ $0[className] }) {
+    if let userType = userTypes.withLock({ $0[className]?.type }) {
         return userType
     }
     if let type = lookupGodotType(named: className) as? Object.Type {
@@ -2170,40 +2170,36 @@ func typeOfClass(named className: String) -> Object.Type? {
 /// classes are not returned. Script languages built on ``ScriptExtension`` use this to
 /// resolve a script class name to its compiled Swift type.
 public func registeredUserType(named className: String) -> Object.Type? {
-    userTypes.withLock({ $0[className] })
+    userTypes.withLock({ $0[className]?.type })
 }
 
-/// Discards the Swift wrapper, if any, that is currently bound to `handle`.
-///
-/// Godot allows one instance binding per object. A wrapper surfaced earlier must be detached
-/// before a different Swift type is bound to that object. The detached wrapper reports
-/// ``Wrapped/isValid`` as `false`; callers must not use it again.
-func releaseSwiftBinding(for handle: GodotNativeObjectPointer) {
-    let existing: Wrapped? = tableLock.withLock {
-        let found = liveFrameworkObjects[handle]?.value ?? liveSubtypedObjects[handle]?.value
-        liveFrameworkObjects.removeValue(forKey: handle)
-        liveSubtypedObjects.removeValue(forKey: handle)
-        return found
+/// Bind a registered Swift script to a compatible live native object.
+/// Repeating the same attachment returns its existing wrapper. A conflicting
+/// extension instance must not be overwritten because Godot still owns its
+/// callback data. An incompatible or unregistered request returns nil.
+public func bindScriptInstance(ofType type: Object.Type, to handle: GodotNativeObjectPointer) -> Object? {
+    guard registeredUserType(named: String(describing: type)) === type,
+          matchesNativeClass(handle, type) else { return nil }
+    if let current = tableLock.withLock({ liveSubtypedObjects[handle] }) {
+        guard let object = current.value as? Object, Swift.type(of: object) === type else { return nil }
+        return object
     }
-    guard let existing else { return }
-    existing.handle = nil
-    gi.object_free_instance_binding(handle, extensionInterface.getLibrary())
-}
 
-/// Binds a compiled Swift `type` to an object that Godot already constructed.
-///
-/// This lets a script language attach a registered Swift type to a node. Any wrapper that was
-/// surfaced for the object is discarded first; see ``releaseSwiftBinding(for:)``.
-///
-/// - Parameters:
-///   - type: A type registered via `register(type:)`.
-///   - handle: The live Godot object to bind to.
-/// - Returns: The bound Swift instance.
-public func bindScriptInstance(ofType type: Object.Type, to handle: GodotNativeObjectPointer) -> Object {
-    releaseSwiftBinding(for: handle)
-    let object = type.init(InitContext(handle: handle, origin: .gdscript))
-    _ = object.wrapper?.strongify()
-    return object
+    let previous = tableLock.withLock { liveFrameworkObjects[handle] }
+    if let previous {
+        // The free callback invalidates the old wrapper, cancels any queued
+        // release and removes its table entry. Keep callback data alive until
+        // Godot finishes using the borrowed pointer.
+        withExtendedLifetime(previous) {
+            gi.object_free_instance_binding(handle, extensionInterface.getLibrary())
+        }
+    }
+
+    // A detached wrapper transfers its reference. Otherwise acquire one from
+    // the borrower. Both need get_instance_binding to append a real slot after
+    // free_instance_binding decremented Godot's binding count.
+    let origin: InitOrigin = previous == nil ? .adoptedHandle : .transferred
+    return type.init(InitContext(handle: handle, origin: origin))
 }
 
 func typeOfClassOrNearestKnownParent(named className: String) -> Object.Type? {

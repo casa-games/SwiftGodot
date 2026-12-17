@@ -66,19 +66,6 @@ public class ClassInfo<T:Object> {
         }
     }
     
-    // Here so we can box the function pointer
-    struct FunctionInfo {
-        var function: (T) -> (borrowing Arguments) -> Variant?
-        var retType: Variant.GType?
-        var ttype: T.Type
-        
-        init (_ function: @escaping (T) -> (borrowing Arguments) -> Variant?, retType: Variant.GType?) {
-            self.function = function
-            self.retType = retType
-            self.ttype = T.self
-        }
-    }
-    
     /// Exposes a new method to the Godot world with the specific name
     ///
     /// This example shows how to register a method that takes an int parameter:
@@ -127,49 +114,13 @@ public class ClassInfo<T:Object> {
     ///  - arguments: an array describing the parameters that this method takes
     ///  - function: this is a curried function that will be registered.   It will be invoked on the instance of your object
     public func registerMethod (name: StringName, flags: MethodFlags, returnValue: PropInfo?, arguments: [PropInfo], function: @escaping (T) -> (borrowing Arguments) -> Variant?) {
-        let argPtr = UnsafeMutablePointer<GDExtensionPropertyInfo>.allocate(capacity: arguments.count)
-        defer { argPtr.deallocate() }
-        let argMeta = UnsafeMutablePointer<GDExtensionClassMethodArgumentMetadata>.allocate(capacity: arguments.count)
-        defer { argMeta.deallocate() }
-        var i = 0
-        for arg in arguments {
-            argPtr [i] = arg.makeNativeStruct()
-            argMeta [i] = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
-            i += 1
-        }
-        let returnMeta = GDExtensionClassMethodArgumentMetadata(GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE.rawValue)
-        var retInfo = GDExtensionPropertyInfo ()
-        if let returnValue {
-            retInfo = returnValue.makeNativeStruct()
-        }
-        
-        // TODO: leaks, never deallocated
-        let userdata = UnsafeMutablePointer<FunctionInfo>.allocate(capacity: 1)
-        userdata.initialize(to: .init(function, retType: returnValue?.propertyType))
-        
-        withUnsafeMutablePointer(to: &name.content) { namePtr in
-            withUnsafeMutablePointer(to: &retInfo) { retInfoPtr in
-            var info = GDExtensionClassMethodInfo (
-                name: namePtr,
-                method_userdata: userdata,
-                call_func: bind_call,
-                ptrcall_func: nil, //ClassInfo.bind_call_ptr,
-                method_flags: UInt32 (flags.rawValue),
-                has_return_value: GDExtensionBool (returnValue != nil ? 1 : 0),
-                return_value_info: retInfoPtr,
-                return_value_metadata: returnMeta,
-                argument_count: UInt32(arguments.count),
-                arguments_info: argPtr,
-                arguments_metadata: argMeta, // GDExtensionClassMethodArgumentMetadata
-                default_argument_count: 0,
-                default_arguments: nil) // GDExtensionVariantPtr)
-                withUnsafePointer(to: &self.name.content) { namePtr in
-                    gi.classdb_register_extension_class_method (extensionInterface.getLibrary(), namePtr, &info)
-                }
-            }
+        _registerMethod(className: self.name, name: name, flags: flags, returnValue: returnValue,
+                        arguments: arguments) { instance, arguments in
+            guard let object = _unwrap(T.self, pInstance: instance) else { return nil }
+            return function(object)(arguments).toFastVariant()
         }
     }
-    
+
     /// Starts a new property group for this class, all the properties declared after calling this method
     /// will be shown together in the UI under this group.
     ///
@@ -314,51 +265,6 @@ public class PropertyInfoStorage {
         classNameContentPtr = withUnsafeMutablePointer(to: &className.content) { UnsafeMutableRawPointer($0) }
         hintStrContentPtr = withUnsafeMutablePointer(to: &hintStr.content) { UnsafeMutableRawPointer($0) }
     }
-}
-
-func bind_call (_ udata: UnsafeMutableRawPointer?,
-                classInstance: UnsafeMutableRawPointer?,
-                variantArgs: UnsafePointer<UnsafeRawPointer?>?,
-                argc: Int64,
-                returnValue: UnsafeMutableRawPointer?,
-                r_error: UnsafeMutablePointer<GDExtensionCallError>?){
-    guard let udata else { return }
-    guard let classInstance else { return }
-        
-    let finfo = udata.assumingMemoryBound(to: ClassInfo.FunctionInfo.self).pointee
-    let ref = Unmanaged<WrappedReference>.fromOpaque(classInstance).takeUnretainedValue()
-    guard let object = ref.value as? Object else { return }
-    
-    let ret = withArguments(pargs: variantArgs, argc: argc) { arguments in
-        let bound = finfo.function(object)
-        return bound(arguments)
-    }
-
-    if let returnValue, let ret {
-        // If returnValue is not nil and `retType` is ".nil", then it means we are expecting a `Variant` and don't care
-        // which types are stored in it.
-        // See https://github.com/godotengine/godot/issues/67544#issuecomment-1382229216
-        if finfo.retType != .nil && ret.gtype != finfo.retType {
-            print ("Function is expected to return \(String(describing: finfo.retType)), returned \(ret.gtype) instead")
-            if let rError = r_error {
-                rError.pointee.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD
-            }
-            return
-        }
-        let retContent = returnValue.assumingMemoryBound(to: Variant.ContentType.self)
-        retContent.pointee = ret.content
-        
-        // Since we are giving control to Godot of this variant, we need to make sure that
-        // the destructor does not get invoked here.
-        //
-        // Another instance of the problem fixed here:
-        // 5deb4affbc9cbaa7ca86066cac4a9d87f33e60e6
-        ret.content = Variant.zero
-    }
-}
-
-func bind_call_ptr () {
-    fatalError("Not implemented")
 }
 
 /// Error indicating that a ``earlyChild`` is registered before ``lateParent`` due to ``classInitializationLevel`` requirement, despite ``lateParent`` is a super class of ``earlyChild``

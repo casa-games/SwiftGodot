@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+config/name="Live Swift extension reload"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/live/plugin.cfg")

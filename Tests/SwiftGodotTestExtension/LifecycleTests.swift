@@ -19,6 +19,61 @@ final class LifecycleTests {
     public static var registeredTypes: [Object.Type] {
         [SubtypedStressResource.self]
     }
+    /// Nested case inspired by ReddishBearGames' SwiftGodot #824 and Miguel
+    /// de Icaza's review. A script-free outer event can trigger a scripted
+    /// destructor. Exercise that cascade while the language is still live.
+    func testNestedShortcutDrainsWhileScriptingIsLive() {
+        let script = GDScript()
+        script.sourceCode = """
+        extends RefCounted
+        class ScriptKey:
+            extends InputEventKey
+            static var deletions = 0
+            func _notification(what):
+                if what == NOTIFICATION_PREDELETE:
+                    deletions += 1
+        var leaf_id: int
+        func make():
+            var key = ScriptKey.new()
+            key.keycode = KEY_B
+            leaf_id = key.get_instance_id()
+            var shortcut = Shortcut.new()
+            shortcut.events = [key]
+            var event = InputEventShortcut.new()
+            event.shortcut = shortcut
+            return event
+        func alive():
+            return is_instance_id_valid(leaf_id)
+        func deletions():
+            return ScriptKey.deletions
+        """
+        guard script.reload() == .ok else {
+            fail("Failed to compile the scripted shortcut fixture")
+            return
+        }
+        let helper = RefCounted()
+        helper.setScript(script.toVariant())
+        let action: StringName = "swiftgodot_test_nested_shortcut"
+        func attach() {
+            // Only the outer event crosses into Swift. Keep the child ID in
+            // GDScript to avoid adding a wrapper that changes its lifetime.
+            guard let event = helper.call(method: "make")?.asObject(InputEventShortcut.self) else {
+                fail("Expected an input event")
+                return
+            }
+            assertNil(event.getScript())
+            InputMap.actionAddEvent(action: action, event: event)
+        }
+        InputMap.addAction(action)
+        attach()
+        InputMap.eraseAction(action)
+        assertEqual(helper.call(method: "alive"), Variant(true))
+        assertEqual(helper.call(method: "deletions"), Variant(0))
+        releasePendingObjects()
+        assertEqual(helper.call(method: "alive"), Variant(false))
+        assertEqual(helper.call(method: "deletions"), Variant(1))
+    }
+
     /// Checks memory leaks of Resource objects, this tests the Resource codepath
     public func testFreeResource() {
         func createImageAndGetId () -> Int64 {

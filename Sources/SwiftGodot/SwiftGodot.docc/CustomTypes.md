@@ -238,38 +238,29 @@ Surfacing signals is covered in the <doc:Signals> document.
 
 ### Custom Constructors
 
-Most of the time you will not need a custom constructor, and you will
-let Godot take care of things.  But there are scenarios where you will
-want to instantiate objects that are surfaced to Godot but from the
-Swift side, and you might want to initialize some data from the
-parameters.
-
-You will soon find that you need a InitContext definition because your
-custom init needs to call the designated initializer.
-
-To achieve this, use the `createObject` methox of InitContext that
-will create the backing object for you, for example:
+Use the ordinary initializer to create a fully linked object. For custom
+arguments, a factory can configure the instance before returning it.
+Keep any state needed by the post-initialization notification in the
+required initializer or in property defaults.
 
 ```swift
 @Godot
 class MyDemo: RefCounted {
-    var name: String
-    
-    required init(_ context: InitContext) {
-	name = "My Name:
-        super.init(context)
-    }
+    var name = "My Name"
 
-    // Custom initializer
-    init(name: String) {
-        self.name = name
-        guard let ctxt = InitContext.createObject(className: MyDemo.godotClassName) else {
-            fatalError("Could not create object")
-        }
-        super.init(ctxt)
+    static func make(name: String) -> MyDemo {
+        let instance = MyDemo()
+        instance.name = name
+        return instance
     }
 }
 ```
+
+The previous `InitContext.createObject(className:)` helper exposed partially
+initialized objects. Use `MyDemo.make(name:)` for this example. When overriding
+`required init(_ context: InitContext)`, pass the supplied context to
+`super.init(context)` exactly once. The runtime sends the post-initialization
+notification after the most-derived initializer returns, when requested.
 
 ## Low-Level Details: PropInfo
 

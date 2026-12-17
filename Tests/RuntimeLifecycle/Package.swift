@@ -1,4 +1,4 @@
-// swift-tools-version: 6.4.2
+// swift-tools-version: 6.4.4
 
 import PackageDescription
 
@@ -10,7 +10,7 @@ let fixtureNames = [
 
 let package = Package(
     name: "RuntimeLifecycle",
-    platforms: [.macOS("27.2")],
+    platforms: [.macOS("27.3")],
     products: fixtureNames.map {
         .library(name: $0, type: .dynamic, targets: [$0])
     },

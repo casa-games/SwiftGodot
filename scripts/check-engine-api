@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the real editor's exported API with the binding generator input."""
+"""Check both the generated class API and the runtime's native interface imports."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
+from engine_interface import check_imports
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -18,9 +20,17 @@ executable = shutil.which(args.godot)
 if not executable:
     parser.error(f"Cannot locate {args.godot}")
 with tempfile.TemporaryDirectory() as scratch:
-    subprocess.run([Path(executable).resolve(), "--headless", "--dump-extension-api"], cwd=scratch,
+    subprocess.run([Path(executable).resolve(), "--headless", "--dump-extension-api",
+                    "--dump-gdextension-interface-json"], cwd=scratch,
                    env=dict(os.environ, HOME=scratch, CFFIXED_USER_HOME=scratch), check=True, timeout=90)
     data = (Path(scratch) / "extension_api.json").read_bytes()
+    interface = json.loads((Path(scratch) / "gdextension_interface.json").read_bytes())
+entry = root / "Sources/SwiftGodotRuntime/EntryPoint.swift"
+try:
+    required, optional = check_imports(entry.read_text(), interface["interface"])
+except ValueError as exc:
+    raise SystemExit(f"GDExtension import check failed in {entry}:\n{exc}") from exc
+print(f"Verified {required} required and {optional} optional GDExtension imports, zero deprecated.")
 actual = json.loads(data)
 expected = json.loads(args.api.read_bytes())
 if actual != expected:

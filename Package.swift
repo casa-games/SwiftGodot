@@ -1,4 +1,4 @@
-// swift-tools-version: 6.4.2
+// swift-tools-version: 6.4.4
 
 import CompilerPluginSupport
 import PackageDescription
@@ -386,9 +386,9 @@ var targets: [Target] = [
 let package = Package(
     name: swiftGodotPackageName,
     platforms: [
-        .macOS("27.2"),
-        .iOS("27.2"),
-        .visionOS("27.2")
+        .macOS("27.3"),
+        .iOS("27.3"),
+        .visionOS("27.3")
     ],
     products: products,
     traits: [

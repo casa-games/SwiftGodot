@@ -19,5 +19,9 @@ import SwiftGodot
     ThirdSceneLevelClass.self,
     DemoProbe.self,
     ReloadProbeResource.self,
-    ExportedTextureHolder.self
+    ExportedTextureHolder.self,
+    // Godot classifies types registered after scene initialization as editor-only.
+    // These probes must be constructible through ClassDB in a running game.
+    ConstructionResource.self,
+    ConstructionObject.self
 ])
