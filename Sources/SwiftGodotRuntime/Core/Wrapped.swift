@@ -756,12 +756,29 @@ private final class UserRegistration {
 /// them distinct. A byte key also works when no native StringName may be built
 /// (for example during teardown). Use the same identity for editor records.
 struct RegistrationName: Hashable, Comparable {
-    private let bytes: [UInt8]
+    private let name: String
 
-    init(_ name: String) { bytes = Array(name.utf8) }
+    init(_ name: String) { self.name = name }
+
+    func hash(into hasher: inout Hasher) {
+        // Canonical spellings can share a hash. Equality still checks the exact bytes.
+        hasher.combine(name)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        if lhs.name.isTriviallyIdentical(to: rhs.name) { return true }
+        var a = lhs.name
+        var b = rhs.name
+        return a.withUTF8 { left in
+            b.withUTF8 { right in
+                guard left.count == right.count else { return false }
+                return left.isEmpty || memcmp(left.baseAddress!, right.baseAddress!, left.count) == 0
+            }
+        }
+    }
 
     static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.bytes.lexicographicallyPrecedes(rhs.bytes)
+        lhs.name.utf8.lexicographicallyPrecedes(rhs.name.utf8)
     }
 }
 
