@@ -41,7 +41,8 @@ verify_runtime() {
     scripts/test-runtime-lifecycle --compile-from "$bin" --godot "$engine" --output-dir "$reports/lifecycle"
 }
 
-verify_runtime "$editor" "$out/probes"
+reports="${SWIFTGODOT_PROBE_ROOT:-$out/probes}"
+verify_runtime "$editor" "$reports"
 if [[ "${1:-}" == --with-strict ]]; then
-    verify_runtime "$strict" "$out/probes/strict"
+    verify_runtime "$strict" "$reports/strict"
 fi

@@ -70,7 +70,10 @@ To run just this case after a Debug build, use
 
 The official editor supplies the full API for generation.
 The strict editor deliberately exposes fewer classes. Reports from that
-second run live in `.build/probes/strict`. The cached-default lifecycle
+second run live in `.build/probes/strict`. Set `SWIFTGODOT_PROBE_ROOT`
+to an absolute directory to preserve both runs for independent review.
+The official reports go directly there and the strict run uses its
+`strict` subdirectory. The cached-default lifecycle
 fixture intentionally retains one resource to exercise shutdown.
 
 This is a headless macOS comparison. The iOS host still uses the standard

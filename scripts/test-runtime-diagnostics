@@ -43,7 +43,7 @@ def main():
             leaked = re.findall(r"^Leaked instance: (.+)", result.stdout, re.M)
             verified = re.findall(r"^Verified (\d+) tests in \d+ suites and clean Godot shutdown\.$",
                                   result.stdout, re.M)
-            passed = result.returncode == 0 and not names and not leaked and len(verified) == 1
+            passed = result.returncode == 0 and not names and not leaked and len(verified) == 1 and int(verified[0]) > 0
             rows.append(dict(case=case, round=index, log=log.name, exit=result.returncode, passed=passed,
                              verified=int(verified[0]) if len(verified) == 1 else 0,
                              orphanNames=names, leakedInstances=leaked))
