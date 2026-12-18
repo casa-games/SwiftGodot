@@ -1,11 +1,20 @@
 # Apple tests
 
-Run `make verify` for the locked suite on Apple silicon. Select Godot 4.8 stable using GODOT_BIN or an executable named godot on PATH. Run `make build-docs` to check the separate documentation dependencies.
+Use the sibling GodotApple checkout on Apple silicon. Build the pinned 4.9-dev editor once and repeat when its revision or toolchain changes.
+
+```sh
+make -C ../GodotApple editor
+export GODOT_BIN="$(python3.15 -IB ../GodotApple/scripts/editor.py path)"
+make verify
+make build-docs
+```
+
+`make verify` prefers an explicit `GODOT_BIN`, then the sibling's editor path, then `godot` on PATH for a standalone checkout. The API check compares the editor's version and Git prefix with [the engine pin](Dependencies/godot.json), and verifies all three export hashes. For a full source and binary receipt check use `make -C ../GodotApple editor-check`. The [generator guide](Generator/README.md) covers API refreshes and Swift baseline comparisons.
 
 Before compiling Swift, `make verify` checks the generator's class API and every
 required and optional import in the runtime's `GodotInterface` initializer.
 Run `scripts/check-engine-api --godot /path/to/godot` for just these checks.
-The same official editor exports `extension_api.json` and
+The same local editor exports `extension_api.json`, `gdextension_interface.h` and
 `gdextension_interface.json` in a temporary directory. Keep imports as literal
 `load` or `loadOptional` calls in `Sources/SwiftGodotRuntime/EntryPoint.swift`.
 Both forms must name a current function in the pinned editor. An optional
@@ -13,7 +22,7 @@ function can still be unavailable in a particular host at runtime.
 
 The runner registers the fixture in an isolated cache before the editor import. Both processes must complete normally. The controls in `scripts/test-runner` exercise invalid setups, stale or malformed results, and abnormal exits. Some individual test bodies intentionally exercise invalid Godot calls. Inspect unexpected diagnostics separately.
 
-Local verification is the release check. The optional GitHub Actions job is manual.
+Local verification is the release check. The optional GitHub Actions job is manual. It builds the pinned engine commit from source.
 From Actions, select **Apple bindings**, choose **Run workflow**, and select
 a trusted branch. Pushes and pull requests do not start the job. It has read-only
 repository access and runs the same verification and documentation commands.
@@ -60,7 +69,7 @@ make verify-modern
 ```
 
 The second command checks the strict editor receipt and native resolver,
-then builds the bindings once. Both the official 4.8 editor and the local
+then builds the bindings once. Both the full 4.9-dev editor and the local
 `deprecated=no` editor run the same engine, editor, ownership, signal and
 lifecycle tests. The live editor plugin reloads a Swift node and resource
 five times, checks both methods and their original IDs, counts the native
@@ -68,11 +77,11 @@ references and requires all twelve wrappers to be released after unload.
 To run just this case after a Debug build, use
 `scripts/test-live-reload --bin-path .build/debug --godot "$GODOT_BIN"`.
 
-The official editor supplies the full API for generation.
+The ordinary editor supplies the full API for generation.
 The strict editor deliberately exposes fewer classes. Reports from that
 second run live in `.build/probes/strict`. Set `SWIFTGODOT_PROBE_ROOT`
 to an absolute directory to preserve both runs for independent review.
-The official reports go directly there and the strict run uses its
+The full editor reports go directly there and the strict run uses its
 `strict` subdirectory. The cached-default lifecycle
 fixture intentionally retains one resource to exercise shutdown.
 

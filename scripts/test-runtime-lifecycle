@@ -92,7 +92,7 @@ def prepare_project(scenario, project, binaries):
         if library is None:
             raise RuntimeError(f"Library is absent: {name}")
         descriptor = (f'[configuration]\nentry_symbol="{symbols[name]}"\n'
-                      'compatibility_minimum="4.8"\nreloadable=true\n\n[libraries]\n')
+                      'compatibility_minimum="4.9"\nreloadable=true\n\n[libraries]\n')
         platform = "macos" if library.suffix == ".dylib" else (
             "windows" if library.suffix == ".dll" else "linux")
         descriptor += f'{platform}="res://bin/{library.name}"\n'

@@ -30,13 +30,19 @@ jobs:
           persist-credentials: false
       - name: Check the host before building plugins
         run: make toolchain
-      - name: Install the locked editor in the runner temporary directory
+      - name: Build the pinned development editor
         run: |
+          revision=$(python3 -c 'import json; print(json.load(open("Dependencies/godot.json"))["revision"])')
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 2 -o editor.zip https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip
-          echo 'dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a  editor.zip' | shasum -a 256 -c -
-          ditto -xk editor.zip .
-          ln -s "$PWD/Godot.app/Contents/MacOS/Godot" "$PWD/godot"
-          echo "$PWD" >> "$GITHUB_PATH"
+          python3 -m venv editor-tools
+          echo 'scons==4.11.1 --hash=sha256:454cef364348053422696e3d2ecb4fa593c96a624f955842eaaea64f95c8d11d' > editor-requirements.txt
+          editor-tools/bin/python -m pip install --require-hashes -r editor-requirements.txt
+          git init -q engine
+          git -C engine fetch --depth=1 --no-tags https://github.com/casa-games/godot.git "$revision"
+          git -C engine checkout --detach FETCH_HEAD
+          test "$(git -C engine rev-parse HEAD)" = "$revision"
+          cd engine
+          BUILD_NAME=custom_build ../editor-tools/bin/python -IB -m SCons -j4 platform=macos arch=arm64 target=editor vulkan=no metal=yes opengl3=yes debug_symbols=no accesskit=no angle=no
+          echo "GODOT_BIN=$PWD/bin/godot.macos.editor.arm64" >> "$GITHUB_ENV"
       - run: make verify
       - run: make build-docs

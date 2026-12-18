@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Save or compare the public Swift surfaces of previously built macOS products."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULES = ("SwiftGodotRuntime", "SwiftGodot")
+
+
+def snapshot(module, products, path):
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    subprocess.run([
+        "xcrun", "swift-api-digester", "-dump-sdk", "-module", module,
+        "-I", products, "-I", ROOT / "Sources/GDExtension/include",
+        "-target", "arm64-apple-macosx27.3", "-sdk", sdk,
+        "-avoid-location", "-avoid-tool-args", "-o", path,
+    ], check=True)
+    validate(path, module)
+
+
+def validate(path, module):
+    root = json.loads(path.read_bytes())["ABIRoot"]
+    if root["name"] != module or not any(c["kind"] == "TypeDecl" for c in root["children"]):
+        raise SystemExit(f"Missing {module} public declarations in {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-path", type=Path, default=ROOT / ".build/debug")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--save", type=Path, help="Write two baseline files under this directory")
+    action.add_argument("--compare", type=Path, help="Check against a prior --save directory")
+    parser.add_argument("--reviewed", type=Path, help="Require precisely these reviewed digester diagnostics")
+    args = parser.parse_args()
+    if args.reviewed and not args.compare:
+        parser.error("--reviewed requires --compare")
+    expected = {module: [] for module in MODULES}
+    if args.reviewed:
+        expected = json.loads(args.reviewed.read_bytes())
+        if set(expected) != set(MODULES) or not all(
+            isinstance(lines, list) and all(isinstance(line, str) for line in lines) for lines in expected.values()
+        ):
+            parser.error("The review must contain a list of exact diagnostic strings for each module")
+    if args.save:
+        args.save.mkdir(parents=True, exist_ok=True)
+    failed = False
+    for module in MODULES:
+        name = module + ".json"
+        if args.save:
+            snapshot(module, args.bin_path, args.save / name)
+            print(f"Saved {args.save / name}")
+            continue
+        old = args.compare / name
+        validate(old, module)
+        with tempfile.TemporaryDirectory() as scratch:
+            new = Path(scratch) / name
+            snapshot(module, args.bin_path, new)
+            report = Path(scratch) / "diagnostics.txt"
+            subprocess.run(["xcrun", "swift-api-digester", "-diagnose-sdk",
+                            "-input-paths", old, "-input-paths", new, "-o", report], check=True)
+            # The Swift 6.4.4 digester exits successfully even for removed declarations.
+            lines = [line for line in report.read_text().splitlines() if line and not line.startswith("/*")]
+            if lines:
+                print(f"{module} API diagnostics:\n" + "\n".join(lines))
+            else:
+                print(f"No {module} source API breakage reported by swift-api-digester.")
+            if sorted(lines) != sorted(expected[module]):
+                failed = True
+                print(f"{module} diagnostics differ from the expected list {expected[module]}")
+            elif lines:
+                print(f"Matched the exact review in {args.reviewed}")
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

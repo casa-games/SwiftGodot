@@ -1,11 +1,11 @@
 # Runtime lifecycle checks
 
-Use the matching Godot 4.8 stable editor. On Apple silicon, reuse the local
+Use the pinned 4.9-dev editor selected in [the testing guide](../../TESTING.md). On Apple silicon, reuse the local
 SwiftGodot build and the same deployment target used by the package.
 
 ```sh
 swift build --force-resolved-versions --product SwiftGodot
-scripts/test-runtime-lifecycle --compile-from .build/debug --output-dir .build/probes/lifecycle
+scripts/test-runtime-lifecycle --godot "$GODOT_BIN" --compile-from .build/debug --output-dir .build/probes/lifecycle
 ```
 
 Build the three dynamic products from this fixture package. Use a separate

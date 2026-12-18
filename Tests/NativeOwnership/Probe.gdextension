@@ -1,5 +1,5 @@
 [configuration]
 entry_symbol = "swift_probe"
-compatibility_minimum = "4.8"
+compatibility_minimum = "4.9"
 [libraries]
 macos = "res://libProbe.dylib"

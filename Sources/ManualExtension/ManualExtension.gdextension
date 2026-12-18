@@ -1,6 +1,6 @@
 [configuration]
 entry_symbol = "swift_entry_point"
-compatibility_minimum = "4.8"
+compatibility_minimum = "4.9"
 
 
 [libraries]

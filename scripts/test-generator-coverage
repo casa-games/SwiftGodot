@@ -29,7 +29,12 @@ def generate(binary, api_file, output, *, filters=(), error=None):
 
 def differences(cls, source, expected, virtual):
     # Require the bind and, for virtual methods, both the dispatch edge and the actual proxy.
-    bindings = set(re.findall(r'var methodName = FastStringName\("(\w+)"\)', source))
+    pairs = re.findall(r'var methodName = FastStringName\("(\w+)"\)\n(?:[^\n]*\n){2}'
+                       r'\s*guard let bind = gi\.classdb_get_method_bind\(classPtr, mnamePtr, (\d+)\)', source)
+    bindings = {name: int(signature) for name, signature in pairs}
+    for name in sorted(bindings.keys() & expected.keys()):
+        if bindings[name] != expected[name]:
+            yield f"wrong bind hash for {cls}.{name}: got {bindings[name]}, expected {expected[name]}"
     calls = set(re.findall(r'gi\.object_method_bind_\w+\((?:\w+\.)?method_(\w+)\b', source))
     cases = re.findall(r'case "(\w+)":\s+guard hash == (\d+) else \{ return nil \}'
                        r'\s+return _' + cls + r'_proxy(\w+)', source)
@@ -38,8 +43,8 @@ def differences(cls, source, expected, virtual):
         if dispatch[name] != virtual[name]:
             yield f"wrong signature hash for {cls}.{name}: got {dispatch[name]}, expected {virtual[name]}"
     proxies = set(re.findall(r'func _' + cls + r'_proxy(\w+)\s*\(', source))
-    for kind, emitted, required in (("binding", bindings, expected),
-                                    ("call", calls, expected),
+    for kind, emitted, required in (("binding", bindings.keys(), expected.keys()),
+                                    ("call", calls, expected.keys()),
                                     ("dispatch", dispatch.keys(), virtual.keys()),
                                     ("proxy", proxies, virtual.keys())):
         for key in sorted(required ^ emitted):
@@ -57,7 +62,7 @@ def check_api(api, *directories):
             missing.append(f"Expected exactly one binding file for {cls}, found {len(sources)}")
             continue
         source = sources[0].read_text()
-        expected = set()
+        expected = {}
         virtual = {}
         for method in entry.get("methods", []):
             # Independent of the generator's explicit list of reviewed pointer methods.
@@ -65,13 +70,20 @@ def check_api(api, *directories):
                    for arg in method.get("arguments", [])):
                 excluded += 1
                 continue
-            expected.add(method["name"])
+            expected[method["name"]] = method["hash"]
             if method["is_virtual"]:
                 virtual[method["name"]] = method["hash"]
         methods += len(expected)
         callbacks += len(virtual)
         missing.extend(differences(cls, source, expected, virtual))
         if cls == EDITOR:
+            signature = expected["add_menu_shortcut"]
+            wrong = signature ^ 1
+            broken = source.replace(f"mnamePtr, {signature})", f"mnamePtr, {wrong})", 1)
+            if list(differences(cls, broken, expected, virtual)) != [
+                f"wrong bind hash for {EDITOR}.add_menu_shortcut: got {wrong}, expected {signature}"
+            ]:
+                missing.append("The negative control for a mismatched method bind failed")
             # A missing dispatch arm must fail even if the Swift method and proxy still exist.
             broken = source.replace('case "_get_menu_options":', '')
             if list(differences(cls, broken, expected, virtual)) != [
@@ -150,7 +162,7 @@ def main():
             fixture.write_text(json.dumps(api))
             error = f"Cannot generate {EDITOR}._get_menu_options (data: {typename})"
             generate(binary, fixture, directory / str(index), filters=filters, error=error)
-        print("Typed dictionaries, missing dispatch, wrong virtual hash and unsupported argument controls passed.")
+        print("Typed dictionaries, missing dispatch, wrong bind/virtual hashes and unsupported argument controls passed.")
 
 
 if __name__ == "__main__":

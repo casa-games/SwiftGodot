@@ -1,7 +1,7 @@
-## Casa Games · Swift 6 for Godot 4.8
+## Casa Games · Swift 6 for Godot 4.9-dev
 
 This source fork of [SwiftGodot](https://github.com/migueldeicaza/SwiftGodot)
-targets Godot 4.8 stable on Apple silicon. For a SwiftUI app on iPhone, start with
+targets the [pinned Godot 4.9-dev editor](Dependencies/godot.json) on Apple silicon. For a SwiftUI app on iPhone, start with
 [SwiftGodotKit](https://github.com/casa-games/SwiftGodotKit). For bindings,
 actor isolation, API changes and verification, see [Swift 6 integration](SWIFT6.md).
 
@@ -13,7 +13,7 @@ actor isolation, API changes and verification, see [Swift 6 integration](SWIFT6.
 
 [Swift Package Manager](Package.swift) · macOS 27.3+ · iOS 27.3 · [MIT license](LICENSE)
 
-SwiftGodot provides Swift language bindings for the Godot 4.8 game
+SwiftGodot provides Swift language bindings for the Godot 4.9-dev game
 engine using the [GDExtension](https://docs.godotengine.org/en/stable/tutorials/scripting/gdextension/what_is_gdextension.html) system.
 
 SwiftGodot can be used to either build an extension that can be added
@@ -68,9 +68,9 @@ rationale](https://github.com/migueldeicaza/SwiftGodot/discussions/741).
 
 The maintained development host is an Apple silicon Mac running macOS 27.3 or later with Xcode 27.3 and Apple Swift 6.4.4. Use the local SwiftGodot product for iOS 27.3. The package builds its generator, macros, bindings and runtime from source.
 
-Open Package.swift in Xcode. Edit the generator under Generator/Generator. Run `make verify` with the official editor on PATH and `make build-docs` for the separate DocC dependency graph. [Testing guide](TESTING.md)
+Build the matching editor once with `make -C ../GodotApple editor`. Run `make verify` to check the exported API, generated bindings and runtime. Run `make build-docs` for the separate DocC dependency graph. See the [testing guide](TESTING.md) and [generator update procedure](Generator/README.md).
 
-## Moving exported properties to Godot 4.8
+## Moving exported properties from older bindings
 
 This branch evaluates [SwiftGodot #827](https://github.com/migueldeicaza/SwiftGodot/pull/827). An exported property such as `auditLabel` still uses `audit_label` in Godot. Its generated methods now use `swift_get_audit_label` and `swift_set_audit_label` to avoid collisions with inherited methods. Prefer property access. Check any scripts, animation tracks and stored callables that invoke the old methods directly. If you control the name and it does not collide, use `@Export(accessors: .godot)` for the old spelling or `.named(getter:setter:)` for an explicit pair.
 
@@ -206,7 +206,7 @@ library names for both configurations.
 ```ini
 [configuration]
 entry_symbol = "swift_entry_point"
-compatibility_minimum = "4.8"
+compatibility_minimum = "4.9"
 
 [libraries]
 macos = "res://bin/libMyFirstGame.dylib"
@@ -217,7 +217,7 @@ macos = {"res://bin/libSwiftGodot.dylib": "", "res://bin/libSwiftGodotRuntime.dy
 
 Build the Swift package and copy the three libraries from the same build
 configuration into the Godot project's `bin/` directory. Open the project
-in the Godot 4.8 stable editor. The [test extension](Tests/SwiftGodotTestProject/SwiftTests.gdextension)
+in the pinned Godot 4.9-dev editor. The [test extension](Tests/SwiftGodotTestProject/SwiftTests.gdextension)
 shows how to declare separate debug and release entries.
 
 ## Using your Extension

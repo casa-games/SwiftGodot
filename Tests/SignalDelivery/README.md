@@ -1,10 +1,10 @@
 # Signal timing and shutdown
 
-Run this probe on macOS with the Godot 4.8 executable and a Swift 6 toolchain.
+Run this probe on macOS with the pinned Godot 4.9-dev executable and a Swift 6 toolchain.
 
 ```sh
 swift build --product SwiftGodot
-scripts/test-signal-delivery --godot .build/tools/godot \
+scripts/test-signal-delivery --godot "$GODOT_BIN" \
   --bin-path "$(swift build --show-bin-path)" --output-dir .build/signal-delivery
 ```
 

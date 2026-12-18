@@ -8,6 +8,19 @@ import SwiftGodot
 
 @SwiftGodotTestSuite
 final class EngineTests {
+    /// Exercise 4.9 class bindings through the engine, including a built-in value.
+    public func testCharacterEffectSizingAndShadow() {
+        let effect = CharFXTransform()
+        effect.fontSize = 23
+        effect.outlineSize = 3
+        effect.shadow = true
+        effect.shadowOffset = Vector2(x: -2.5, y: 1)
+        assertEqual(effect.fontSize, 23)
+        assertEqual(effect.outlineSize, 3)
+        assertTrue(effect.shadow)
+        assertEqual(effect.shadowOffset, Vector2(x: -2.5, y: 1))
+    }
+
     public func testSingletonBindingIsRenewedAfterReload() {
         for _ in 0..<3 {
             let previous = OS.shared

@@ -51,7 +51,7 @@ enum MethodGenError: Error, CustomStringConvertible {
     }
 }
 
-/// Explicitly reviewed 4.8 native pointers without a safe Swift argument representation.
+/// Explicitly reviewed native pointers without a safe Swift argument representation.
 /// Keep this list in sync with the generator coverage test when adding support.
 private let unsupportedPointerMethods: Set<String> = [
     "GDExtensionManager.load_extension_from_function",

@@ -1,16 +1,17 @@
-# Swift 6 with Godot 4.8
+# Swift 6 with Godot 4.9-dev
 
-This source fork starts at [SwiftGodot 4.8, commit 3a4b608](https://github.com/migueldeicaza/SwiftGodot/commit/3a4b608044504c86edf1e9d54441cbcd0f883d49). It retains the split SwiftGodot, SwiftGodotRuntime and GDExtension modules. The bundled extension API identifies Godot 4.8 stable, single precision.
+This source fork starts at [SwiftGodot 4.8, commit 3a4b608](https://github.com/migueldeicaza/SwiftGodot/commit/3a4b608044504c86edf1e9d54441cbcd0f883d49). It retains the split SwiftGodot, SwiftGodotRuntime and GDExtension modules. The bundled extension API targets the [pinned 4.9-dev editor](Dependencies/godot.json) with single precision.
 
-[The Cafecito Games Swift 6 migration](https://github.com/cafecito-games/SwiftGodot/commit/c12e61bd58b7f15bd462ad7966ddd7a3e85de788) informed generator serialization, Sendable option sets and the JSON coding key change. This fork extends the upstream executor and wrapper ownership rules for the 4.8 API. See [LICENSE](LICENSE) for the upstream license.
+[The Cafecito Games Swift 6 migration](https://github.com/cafecito-games/SwiftGodot/commit/c12e61bd58b7f15bd462ad7966ddd7a3e85de788) informed generator serialization, Sendable option sets and the JSON coding key change. This fork extends the upstream executor and wrapper ownership rules for the current API. See [LICENSE](LICENSE) for the upstream license.
 
-## Migration to the Godot 4.8 interface
+## Using the Godot 4.9-dev bindings
 
 This branch follows [Miguel de Icaza’s interface plan](https://github.com/migueldeicaza/SwiftGodot/issues/810).
 Rebuild the generator, extension and every source consumer together. The host
-and extensions must share one copy of the runtime. The minimum version in
-extension descriptors is 4.8. Older Swift bindings and generated sources are
-incompatible with the new callbacks.
+and extensions must share one copy of the runtime. The extension descriptors require
+4.9. The [upgrade review](docs/review/evergreen-0315.md) describes what changed
+since 4.8 and which checks to repeat. Keep the callback conventions introduced
+during the earlier 4.8 migration.
 
 - Construct a class with its normal initializer. Move custom arguments to a
   factory as in [Custom Types](Sources/SwiftGodot/SwiftGodot.docc/CustomTypes.md).
@@ -87,25 +88,26 @@ During shutdown, the executor rejects new actor waits, cancels pending ones and 
 
 ## API coverage
 
-Godot 4.8's `EditorContextMenuPlugin._get_menu_options` is available as `_getMenuOptions(data: TypedDictionary<StringName, Variant?>)`. The [editor fixture](Tests/EditorBindings/Probe.swift) reads two empty selections and a selected project root after the native calls return.
+`EditorContextMenuPlugin._get_menu_options` is available as `_getMenuOptions(data: TypedDictionary<StringName, Variant?>)`. The [editor fixture](Tests/EditorBindings/Probe.swift) reads two empty selections and a selected project root after the native calls return.
 
-The generator rejects unexpected argument types. Its explicit native-pointer exclusions are reviewed in [MethodGen.swift](Generator/Generator/MethodGen.swift). The independent coverage check compares 1,069 classes, 17,157 method bindings and 1,402 virtual dispatch paths against the pinned JSON, with 48 exclusions. These counts cover class methods. They do not certify every property type or native return convention.
+The generator rejects unexpected argument types. Its explicit native-pointer exclusions are reviewed in [MethodGen.swift](Generator/Generator/MethodGen.swift). The independent coverage check compares class files, method binds, signature hashes, dispatch paths and proxies with the pinned JSON. The [upgrade review](docs/review/evergreen-0315.md) records the counts for this pin. The check covers class methods. It cannot certify every property type or native return convention.
 
 ## Verification on Apple silicon
 
-Use `make verify` for the locked suite. For individual checks, use Swift 6.4.4 with the official Godot 4.8 stable executable named `godot` on PATH. Run from this checkout with the default per-file output.
+Use `make verify` for the locked suite. For individual checks, use Swift 6.4.4 with the 4.9-dev editor from the [testing guide](TESTING.md). Run from this checkout with the default per-file output.
 
 ```sh
 set -eu
+export GODOT_BIN="$(python3.15 -IB ../GodotApple/scripts/editor.py path)"
 swift build --product SwiftGodot
 swift build --product SwiftGodotRuntime
 swift test --no-parallel
 swift run SwiftGodotTestRunner
 bin=$(swift build --show-bin-path)
 scripts/test-generator-coverage --generator "$bin/Generator" --plugin-outputs .build/plugins/outputs
-scripts/test-editor-bindings --bin-path "$bin"
-scripts/test-signal-delivery --bin-path "$bin" --output-dir .build/probes/signals --full
-scripts/test-native-ownership --bin-path "$bin" --output-dir .build/probes/default-debug --full
+scripts/test-editor-bindings --godot "$GODOT_BIN" --bin-path "$bin"
+scripts/test-signal-delivery --godot "$GODOT_BIN" --bin-path "$bin" --output-dir .build/probes/signals --full
+scripts/test-native-ownership --godot "$GODOT_BIN" --bin-path "$bin" --output-dir .build/probes/default-debug --full
 ```
 
 Repeat the ownership check in Release and with the optional trait. Each full run launches 35 processes including 222 extension reload cycles. Inspect `results.json` and the per-process logs. Omit `--full` for a quick check.
@@ -117,7 +119,7 @@ check_runtime() {
     shift
     swift build --product SwiftGodotRuntime "$@"
     bin=$(swift build --show-bin-path "$@")
-    scripts/test-native-ownership --bin-path "$bin" --output-dir ".build/probes/$label" --full
+    scripts/test-native-ownership --godot "$GODOT_BIN" --bin-path "$bin" --output-dir ".build/probes/$label" --full
 }
 check_runtime default-release -c release
 check_runtime trait-debug -c debug --traits with_multi_process --scratch-path .build/trait
@@ -126,4 +128,4 @@ check_runtime trait-release -c release --traits with_multi_process --scratch-pat
 
 Use [the shared-runtime fixtures](Tests/RuntimeLifecycle/README.md) for two extensions sharing one runtime and the deliberately retained default resource. Keep this diagnostic fixture separate from the zero-leak ownership gate. Some [headless engine tests](TESTING.md) intentionally emit errors for invalid inputs. Check the failure count and verbose shutdown output separately.
 
-Run `make test-abi GODOT_BIN="$(command -v godot)"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.4 optimizer path that the simulator Debug build misses.
+Run `make test-abi GODOT_BIN="$GODOT_BIN"` in GodotApple. In SwiftGodotKit run `./verify.sh` from `Examples/AppleHost` as described in its README. Keep the unsigned optimized iPhone build in this check. It exercises a Swift 6.4.4 optimizer path that the simulator Debug build misses.

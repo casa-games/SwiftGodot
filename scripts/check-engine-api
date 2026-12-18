@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Check both the generated class API and the runtime's native interface imports."""
+"""Check or refresh the complete API, native interface and header using one editor."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,32 +8,84 @@ import shutil
 import subprocess
 import tempfile
 
+from engine_api import changes, fingerprint
 from engine_interface import check_imports
 
-root = Path(__file__).resolve().parents[1]
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--godot", default="godot")
-parser.add_argument("--api", type=Path, default=root / "Sources/ExtensionApi/extension_api.json")
-args = parser.parse_args()
-executable = shutil.which(args.godot)
-if not executable:
-    parser.error(f"Cannot locate {args.godot}")
-with tempfile.TemporaryDirectory() as scratch:
-    subprocess.run([Path(executable).resolve(), "--headless", "--dump-extension-api",
-                    "--dump-gdextension-interface-json"], cwd=scratch,
-                   env=dict(os.environ, HOME=scratch, CFFIXED_USER_HOME=scratch), check=True, timeout=90)
-    data = (Path(scratch) / "extension_api.json").read_bytes()
-    interface = json.loads((Path(scratch) / "gdextension_interface.json").read_bytes())
-entry = root / "Sources/SwiftGodotRuntime/EntryPoint.swift"
-try:
-    required, optional = check_imports(entry.read_text(), interface["interface"])
-except ValueError as exc:
-    raise SystemExit(f"GDExtension import check failed in {entry}:\n{exc}") from exc
-print(f"Verified {required} required and {optional} optional GDExtension imports, zero deprecated.")
-actual = json.loads(data)
-expected = json.loads(args.api.read_bytes())
-if actual != expected:
-    changed = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k)
-                     or k not in expected or k not in actual)
-    raise SystemExit(f"Editor and {args.api} disagree in {', '.join(changed)}")
-print(f"Matched {len(actual['classes'])} classes and full API. Export SHA256 {hashlib.sha256(data).hexdigest()}")
+ROOT = Path(__file__).resolve().parents[1]
+PIN = ROOT / "Dependencies/godot.json"
+API = ROOT / "Sources/ExtensionApi/extension_api.json"
+HEADER = ROOT / "Sources/GDExtension/include/gdextension_interface.h"
+ENTRY = ROOT / "Sources/SwiftGodotRuntime/EntryPoint.swift"
+
+
+def export(editor):
+    with tempfile.TemporaryDirectory() as scratch:
+        work = Path(scratch)
+        env = dict(os.environ, HOME=scratch, CFFIXED_USER_HOME=scratch)
+        version = subprocess.check_output([editor, "--version"], cwd=work, env=env, text=True, timeout=20).strip()
+        subprocess.run([editor, "--headless", "--dump-extension-api", "--dump-gdextension-interface-json",
+                        "--dump-gdextension-interface"], cwd=work, env=env, check=True, timeout=90)
+        return (version, (work / API.name).read_bytes(), (work / HEADER.name).read_bytes(),
+                (work / "gdextension_interface.json").read_bytes())
+
+
+def write_if_changed(path, data):
+    if path.exists() and path.read_bytes() == data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+        temp = Path(scratch) / path.name
+        temp.write_bytes(data)
+        temp.replace(path)
+
+
+def as_json(data):
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", default=os.environ.get("GODOT_BIN", "godot"))
+    parser.add_argument("--api", type=Path, default=API, help="Alternate API file for read-only comparison")
+    parser.add_argument("--report", type=Path, help="Write a JSON inventory of public declaration changes")
+    parser.add_argument("--revision", help="Full Git revision for the candidate editor")
+    parser.add_argument("--refresh", action="store_true", help="Update generator input, C header and pin")
+    args = parser.parse_args()
+    if args.refresh and (not args.revision or args.api != API):
+        parser.error("--refresh requires --revision and the package's default API file")
+    if args.report and args.report.resolve() in {path.resolve() for path in (PIN, API, HEADER, ENTRY, args.api)}:
+        parser.error("The report must be separate from the API inputs")
+    executable = shutil.which(args.godot)
+    if not executable:
+        parser.error(f"Cannot locate {args.godot}")
+    pin = json.loads(PIN.read_bytes())
+    version, data, header, interface = export(Path(executable).resolve())
+    candidate = fingerprint(args.revision or pin["revision"], version, data, header, interface)
+    required, optional = check_imports(ENTRY.read_text(), json.loads(interface)["interface"])
+    print(f"Verified {required} required and {optional} optional GDExtension imports, zero deprecated.")
+    baseline = args.api.read_bytes()
+    actual = json.loads(data)
+    delta = changes(json.loads(baseline), actual)
+    if args.report:
+        write_if_changed(args.report, as_json(dict(before=pin, after=candidate, **delta)))
+    print(f"Public API changes: {delta['counts']}")
+    if args.refresh:
+        write_if_changed(API, data)
+        write_if_changed(HEADER, header)
+        write_if_changed(PIN, as_json(candidate))
+        print("Refreshed API, C header and editor pin. Run make verify to rebuild and check bindings.")
+    elif baseline != data or HEADER.read_bytes() != header or candidate != pin:
+        fields = [key for key in candidate if candidate[key] != pin.get(key)]
+        if baseline != data:
+            fields.append(str(args.api))
+        if HEADER.read_bytes() != header:
+            fields.append(str(HEADER))
+        raise SystemExit(f"Editor and package disagree in {', '.join(fields + delta['sections'])}")
+    print(f"{version}: {len(actual['classes'])} classes. Export SHA256 {candidate['api_sha256']}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"Engine API check failed: {exc}") from exc
