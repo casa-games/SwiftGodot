@@ -93,11 +93,52 @@ final class SignalAwaiterTests: Sendable {
         owner.free()
         assertTrue(released, "freeing the emitter should release the connection")
     }
+
+    /// Public behavior shared with optimized builds.
+    @GodotMainActor
+    public func testIndependentSignalWaiters() async throws {
+        try await checkIndependentSignalWaiters()
+    }
 }
 #else
-// The suite scanner also reads inactive branches. Keep an empty suite for release
-// builds, where the runtime does not expose internal declarations to tests.
+// The suite scanner sees the Debug declaration in all configurations.
+// Exercise public behavior when the runtime's internal types are unavailable.
 final class SignalAwaiterTests: SwiftGodotTestSuiteProtocol {
-    var allTests: [SwiftGodotTestInvocation] { [] }
+    var allTests: [SwiftGodotTestInvocation] {
+        [.init(name: "testIndependentSignalWaiters", run: checkIndependentSignalWaiters)]
+    }
 }
 #endif
+
+/// Cancelling one waiter must leave another connection to the same signal intact.
+@GodotMainActor
+private func checkIndependentSignalWaiters() async throws {
+    let owner = Object()
+    defer { owner.free() }
+    let signal = SimpleSignal(target: owner, signalName: "script_changed")
+    let first = Task { @GodotMainActor in try await signal.emitted }
+    let second = Task { @GodotMainActor in try await signal.emitted }
+    defer {
+        first.cancel()
+        second.cancel()
+    }
+    try await GodotFrames().next()
+    guard owner.getSignalConnectionList(signal: "script_changed").count == 2 else {
+        fail("expected independent signal connections")
+        return
+    }
+    first.cancel()
+    do {
+        try await first.value
+        fail("cancelled waiter should throw")
+    } catch is CancellationError {
+        // Expected.
+    }
+    guard owner.getSignalConnectionList(signal: "script_changed").count == 1 else {
+        fail("cancellation should remove only the first waiter")
+        return
+    }
+    assertEqual(owner.emitSignal("script_changed"), .ok)
+    try await second.value
+    assertEqual(owner.getSignalConnectionList(signal: "script_changed").count, 0)
+}

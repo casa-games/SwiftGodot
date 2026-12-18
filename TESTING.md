@@ -84,12 +84,14 @@ editor. The runner imports the project in a fresh profile per filter.
 three libraries from the same build.
 
 ```sh
-scripts/test-runtime-diagnostics --bin-path .build/debug --output-dir .build/probes/debug
+scripts/test-runtime-diagnostics --bin-path .build/debug --output-dir .build/probes/debug \
+  all SignalAwaiterTests BuiltinMathParityTests
 for product in SwiftGodot SwiftGodotRuntime SwiftGodotTestExtension; do
     swift build --force-resolved-versions --jobs 4 --product "$product" -c release
 done
 scripts/test-runtime-diagnostics --runner .build/debug/SwiftGodotTestRunner \
-  --bin-path .build/release --output-dir .build/probes/release --repeat 2
+  --bin-path .build/release --output-dir .build/probes/release --repeat 2 \
+  all SignalAwaiterTests BuiltinMathParityTests
 ```
 
 Each run retains a separate log and records native leak diagnostics in
@@ -104,6 +106,12 @@ Swift's DEBUG and the engine's DEBUG_ENABLED are independent. The math tests
 compare valid inputs directly. For guarded invalid inputs, they check the
 result expected of each side independently, including signed infinity and
 NaN. Optimized bindings in a checked editor do not test a release export.
+
+Run the full suite in both modes. A passing test count can still hide an
+empty suite, which the runner rejects. The generator scans inactive Swift
+branches. SignalAwaiterTests therefore checks independent cancellation
+through the public API in both configurations. Four additional tests use
+runtime internals available only in Debug.
 
 For the separate worker stress and signal phase trace, see
 [Signal timing and shutdown](Tests/SignalDelivery/README.md).
