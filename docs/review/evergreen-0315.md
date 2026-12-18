@@ -48,6 +48,16 @@ scripts/check-swift-api --compare .build/public-api-before \
     --reviewed docs/review/evergreen-0315.json
 ```
 
+## Invalid container diagnostics
+
+The same intentional type mismatches produced 14 conversion messages in the
+4.9 engine. The older engine emitted 27 messages for those cases, including
+secondary null-parameter and array-index errors. After checking the array
+assignment, array insertion, dictionary set and merge calls, we replaced
+the old [diagnostic limits](../../Tests/engine-diagnostics.json). All other
+limits stayed unchanged. The runner rejects unknown messages or any count
+above its reviewed limit.
+
 ## Repeat the comparison
 
 Follow the [generator guide](../../Generator/README.md) before updating the
