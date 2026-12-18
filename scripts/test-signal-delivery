@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from apple_probe import swift_compiler
+from signal_trace import parse_delivery, summarize
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,14 +43,20 @@ def check(args, project, mode, run):
                                     stdout=stream, stderr=subprocess.STDOUT, env=env, timeout=30)
         except subprocess.TimeoutExpired:
             print(f"{name} timed out. See {log}")
-            return dict(mode=mode, run=run, asyncDelayFrames=[], failures=["Godot timed out"])
+            return dict(mode=mode, run=run, asyncDelayFrames=[], events=[], failures=["Godot timed out"])
     lines = log.read_text(errors="replace").splitlines()
     failures = [line for line in lines if re.search(
         r"UNEXPECTED|GodotMainActor:|ERROR:|WARNING:|Fatal error:|crashed", line)]
     if result.returncode:
         failures.append(f"Godot exited with {result.returncode}")
-    samples = [tuple(map(int, line.split()[1:])) for line in lines if line.startswith("DELIVERY ")]
-    if [(n, count) for n, count, _ in samples] != [(n, n) for n in range(1, 31)]:
+    samples = []
+    for line in lines:
+        if line.startswith("DELIVERY"):
+            try:
+                samples.append(parse_delivery(line, mode, len(samples) + 1))
+            except ValueError as error:
+                failures.append(f"{error} in {line}")
+    if len(samples) != 30:
         failures.append("Expected 30 paired immediate and async deliveries in order")
     if lines.count("WORKER payload returned to actor") != 1:
         failures.append("Worker emission did not return its payload to the engine actor")
@@ -60,10 +67,10 @@ def check(args, project, mode, run):
     if lines.count("SHUTDOWN disconnected and refused retry") != 1:
         failures.append("Shutdown did not cleanly cancel the actor signal wait")
     # Scheduler latency is evidence, never a correctness threshold.
-    delays = [delay for _, _, delay in samples]
+    delays = [sample["asyncDelayFrames"] for sample in samples]
     print(f"{name}: {len(samples)} pairs, {sum(bool(d) for d in delays)} later-frame resumes, "
           f"{len(failures)} failures. See {log}")
-    return dict(mode=mode, run=run, asyncDelayFrames=delays, failures=failures)
+    return dict(mode=mode, run=run, asyncDelayFrames=delays, events=samples, failures=failures)
 
 
 def main():
@@ -85,6 +92,13 @@ def main():
             offset = run % len(modes)
             rows.extend(check(args, project, mode, run) for mode in modes[offset:] + modes[:offset])
     (args.output_dir / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
+    # Distinguish emissions that actually launch a burst from all others in a loaded process.
+    summary = {}
+    for mode in modes:
+        samples = [s for row in rows if row["mode"] == mode for s in row["events"]]
+        summary[mode] = dict(all=summarize(samples), burst=summarize([s for s in samples if s["workers"]]))
+        print(mode, summary[mode])
+    (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return int(any(row["failures"] for row in rows))
 
 
