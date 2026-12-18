@@ -752,12 +752,25 @@ private final class UserRegistration {
     }
 }
 
-private let userTypes = LockedState<[String: UserRegistration]>([:])
+/// Swift String equality folds canonically equivalent spellings. Godot keeps
+/// them distinct. A byte key also works when no native StringName may be built
+/// (for example during teardown). Use the same identity for editor records.
+struct RegistrationName: Hashable, Comparable {
+    private let bytes: [UInt8]
+
+    init(_ name: String) { bytes = Array(name.utf8) }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.bytes.lexicographicallyPrecedes(rhs.bytes)
+    }
+}
+
+private let userTypes = LockedState<[RegistrationName: UserRegistration]>([:])
 
 /// Macro-generated initializers also visit their superclass. Run each once per
 /// successful registration, even when dyld keeps the Swift type across reloads.
 public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
-    let key = String(describing: type)
+    let key = RegistrationName(String(describing: type))
     return userTypes.withLock { types in
         guard let registration = types[key], registration.type === type,
               !registration.initialized else { return false }
@@ -768,7 +781,7 @@ public func swiftGodotShouldInitializeClass(type: AnyClass) -> Bool {
 
 /// Godot borrows method userdata until the owning class is removed.
 func retainMethod(_ method: BridgedFunctionInfo, for name: StringName) -> UnsafeMutableRawPointer? {
-    let key = name.description
+    let key = RegistrationName(name.description)
     let owner = OpaquePointer(extensionInterface.getLibrary())
     return userTypes.withLock { types in
         guard let registration = types[key], registration.library == owner else { return nil }
@@ -823,7 +836,7 @@ func register<T: Object>(type name: StringName, parent: StringName, type: T.Type
     // `type`, not `T.self`: when registration is driven from an array of metatypes - as
     // `#initSwiftExtension(types:)` and the entry-point generator do - `T` binds to the array's
     // static element type, so `T.self` would record every class as `Object`.
-    let key = name.description
+    let key = RegistrationName(name.description)
     let library = extensionInterface.getLibrary()
     let registration = UserRegistration(type: type, library: OpaquePointer(library))
     info.class_userdata = Unmanaged.passUnretained(registration).toOpaque()
@@ -832,7 +845,7 @@ func register<T: Object>(type name: StringName, parent: StringName, type: T.Type
     }
     guard ClassDB.classExists(class: name) else { return }
     userTypes.withLock { $0[key] = registration }
-    EditorInterop.loadClassDocumentation(name: name.description, type: type)
+    EditorInterop.loadClassDocumentation(name: key, type: type)
     if var interface = extensionInterface {
         if interface.classDBReady {
             _ = type.classInitializer
@@ -1050,7 +1063,8 @@ public func unregister<T: Object>(type: T.Type) {
     let library = extensionInterface.getLibrary()
     let owner = OpaquePointer(library)
     // Duplicate, rejected and foreign registrations have no teardown work here.
-    guard let record = userTypes.withLock({ $0[typeStr] }),
+    let key = RegistrationName(typeStr)
+    guard let record = userTypes.withLock({ $0[key] }),
           record.type === type, record.library == owner else { return }
 
     pd ("Unregistering \(typeStr)")
@@ -1062,9 +1076,9 @@ public func unregister<T: Object>(type: T.Type) {
     // alive through removal so arbitrary user code runs outside the lock.
     withExtendedLifetime(record) {
         userTypes.withLock { types in
-            if types[typeStr] === record { types.removeValue(forKey: typeStr) }
+            if types[key] === record { types.removeValue(forKey: key) }
         }
-        EditorInterop.forgetClassDocumentation(name: typeStr)
+        EditorInterop.forgetClassDocumentation(name: key)
     }
 }
 
@@ -2155,7 +2169,7 @@ fileprivate func lookupGodotType(named className: String) -> AnyClass? {
 }
 /// Find existing Godot or User `Wrapped.Type` having a `className`
 func typeOfClass(named className: String) -> Object.Type? {
-    if let userType = userTypes.withLock({ $0[className]?.type }) {
+    if let userType = registeredUserType(named: className) {
         return userType
     }
     if let type = lookupGodotType(named: className) as? Object.Type {
@@ -2170,7 +2184,8 @@ func typeOfClass(named className: String) -> Object.Type? {
 /// classes are not returned. Script languages built on ``ScriptExtension`` use this to
 /// resolve a script class name to its compiled Swift type.
 public func registeredUserType(named className: String) -> Object.Type? {
-    userTypes.withLock({ $0[className]?.type })
+    let key = RegistrationName(className)
+    return userTypes.withLock { $0[key]?.type }
 }
 
 /// Bind a registered Swift script to a compatible live native object.
