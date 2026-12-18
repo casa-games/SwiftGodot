@@ -9,8 +9,8 @@
 //  Results may differ in the last bits (Clang may fuse `a * b + c` into one instruction in
 //  Godot's code, Swift doesn't), so values are compared with a small tolerance.
 //
-//  Bad input is included on purpose: in debug builds both sides report the same errors (Godot's `MATH_CHECKS`)
-//  and must return the same fallback values, so this suite prints engine errors.
+//  Bad input exercises Swift DEBUG and Godot MATH_CHECKS independently.
+//  The editor can still report errors when Swift is optimized.
 //
 
 import SwiftGodot
@@ -107,6 +107,8 @@ final class BuiltinMathParityTests {
         if a == b || (a.isNaN && b.isNaN) {
             return true
         }
+        // Without this check a finite value and infinity compare as infinity <= infinity.
+        guard a.isFinite && b.isFinite else { return false }
         let tolerance: Float = 0.00001 * Swift.max(1, Swift.abs(a), Swift.abs(b))
         return Swift.abs(a - b) <= tolerance
     }
@@ -336,7 +338,7 @@ final class BuiltinMathParityTests {
     public func testQuaternionConstructors() {
         defer { releaseEngine() }
         // Axis and angle.
-        var axes = axisVectors + [Vector3()]
+        var axes = axisVectors
         for _ in 0..<randomCount {
             axes.append(randomVector().normalized())
         }
@@ -453,8 +455,35 @@ final class BuiltinMathParityTests {
 
     // MARK: - Bad input
 
-    /// Godot rejects these inputs. In debug builds both sides print the same errors and return the same fallback values.
-    /// In release builds both compute through (and may return NaN or infinity).
+    /// The test extension and Swift math are built in the same SwiftPM configuration.
+    /// Godot 4.8 derives both MATH_CHECKS and OS.isDebugBuild() from DEBUG_ENABLED.
+    /// Compare each result to its own contract even when those configurations differ.
+    private func checkGuarded<T: VariantConvertible>(
+        _ name: String, swift: T, engine: Variant?, checked: T, unchecked: T,
+        equal: (T, T) -> Bool, file: StaticString = #file, line: UInt = #line
+    ) {
+        guard let native = T.fromVariant(engine) else {
+            fail("\(name): could not decode engine result as \(T.self)", file: file, line: line)
+            return
+        }
+        #if DEBUG
+        let swiftExpected = checked
+        #else
+        let swiftExpected = unchecked
+        #endif
+        let nativeExpected = OS.isDebugBuild() ? checked : unchecked
+        assertTrue(equal(swift, swiftExpected), "\(name): Swift \(swift), expected \(swiftExpected)", file: file, line: line)
+        assertTrue(equal(native, nativeExpected), "\(name): engine \(native), expected \(nativeExpected)", file: file, line: line)
+    }
+
+    public func testNonFiniteTolerance() {
+        assertFalse(close(.infinity, 1))
+        assertFalse(close(-.infinity, .infinity))
+        assertFalse(close(.nan, 0))
+        assertTrue(close(.nan, .nan))
+        assertTrue(close(-.infinity, -.infinity))
+    }
+
     public func testBadInput() {
         defer { releaseEngine() }
         let unnormalized = Quaternion(x: 1, y: 2, z: 3, w: 4)
@@ -462,22 +491,53 @@ final class BuiltinMathParityTests {
         let unit = Quaternion(x: 0, y: 0, z: 0, w: 1)
         let v = Vector3(x: 1, y: 2, z: 3)
 
-        check("unnormalized Quaternion.inverse", swift: unnormalized.inverse(), engine: engineCall("q_inverse", Variant(unnormalized)))
-        check("unnormalized Quaternion.slerp from", swift: unnormalized.slerp(to: unit, weight: 0.5), engine: engineCall("q_slerp", Variant(unnormalized), Variant(unit), Variant(0.5)))
-        check("unnormalized Quaternion.slerp to", swift: unit.slerp(to: unnormalized, weight: 0.5), engine: engineCall("q_slerp", Variant(unit), Variant(unnormalized), Variant(0.5)))
-        check("unnormalized Quaternion * Vector3", swift: unnormalized * v, engine: engineCall("q_mul_v3", Variant(unnormalized), Variant(v)))
-        check("unnormalized Quaternion.getEuler", swift: unnormalized.getEuler(), engine: engineCall("q_get_euler", Variant(unnormalized), Variant(Int64(2))))
+        // With dot product 4, unchecked slerp falls back to linear interpolation.
+        let midpoint = Quaternion(x: 0.5, y: 1, z: 1.5, w: 2.5)
+        checkGuarded("unnormalized Quaternion.inverse", swift: unnormalized.inverse(),
+                     engine: engineCall("q_inverse", Variant(unnormalized)), checked: unit,
+                     unchecked: Quaternion(x: -1, y: -2, z: -3, w: 4), equal: close)
+        checkGuarded("unnormalized Quaternion.slerp from", swift: unnormalized.slerp(to: unit, weight: 0.5),
+                     engine: engineCall("q_slerp", Variant(unnormalized), Variant(unit), Variant(0.5)),
+                     checked: unit, unchecked: midpoint, equal: close)
+        checkGuarded("unnormalized Quaternion.slerp to", swift: unit.slerp(to: unnormalized, weight: 0.5),
+                     engine: engineCall("q_slerp", Variant(unit), Variant(unnormalized), Variant(0.5)),
+                     checked: unit, unchecked: midpoint, equal: close)
+        // A vector parallel to the quaternion axis would mask the guard.
+        let direction = Vector3(x: 1, y: 0, z: 0)
+        checkGuarded("unnormalized Quaternion * Vector3", swift: unnormalized * direction,
+                     engine: engineCall("q_mul_v3", Variant(unnormalized), Variant(direction)),
+                     checked: direction, unchecked: Vector3(x: -25, y: 28, z: -10), equal: close)
+        checkGuarded("unnormalized Quaternion.getEuler", swift: unnormalized.getEuler(),
+                     engine: engineCall("q_get_euler", Variant(unnormalized), Variant(Int64(2))),
+                     checked: Vector3(), unchecked: unnormalized.normalized().getEuler(), equal: close)
         check("zero Quaternion.normalized", swift: zeroQuaternion.normalized(), engine: engineCall("q_normalized", Variant(zeroQuaternion)))
         check("zero Quaternion.log", swift: zeroQuaternion.log(), engine: engineCall("q_log", Variant(zeroQuaternion)))
 
-        check("Quaternion(axis:angle:) unnormalized axis", swift: Quaternion(axis: v, angle: 1), engine: engineCall("q_from_axis_angle", Variant(v), Variant(1.0)))
+        checkGuarded("Quaternion(axis:angle:) zero axis", swift: Quaternion(axis: Vector3(), angle: 1),
+                     engine: engineCall("q_from_axis_angle", Variant(Vector3()), Variant(1.0)),
+                     checked: unit, unchecked: zeroQuaternion, equal: close)
+        checkGuarded("Quaternion(axis:angle:) unnormalized axis", swift: Quaternion(axis: v, angle: 1),
+                     engine: engineCall("q_from_axis_angle", Variant(v), Variant(1.0)),
+                     checked: unit, unchecked: Quaternion(axis: v.normalized(), angle: 1), equal: close)
         check("Quaternion(arcFrom:arcTo:) zero vector", swift: Quaternion(arcFrom: Vector3(), arcTo: v), engine: engineCall("q_from_arc", Variant(Vector3()), Variant(v)))
 
         let singular = Basis(xAxis: Vector3(x: 1, y: 2, z: 3), yAxis: Vector3(x: 2, y: 4, z: 6), zAxis: Vector3(x: 0, y: 1, z: 0))
         let scaled = Basis(xAxis: Vector3(x: 2, y: 0, z: 0), yAxis: Vector3(x: 0, y: 2, z: 0), zAxis: Vector3(x: 0, y: 0, z: 2))
-        check("singular Basis.inverse", swift: singular.inverse(), engine: engineCall("b_inverse", Variant(singular)))
-        check("singular Transform3D.affineInverse", swift: Transform3D(basis: singular, origin: v).affineInverse(), engine: engineCall("t_affine_inverse", Variant(Transform3D(basis: singular, origin: v))))
-        check("scaled Quaternion(from: Basis)", swift: Quaternion(from: scaled), engine: engineCall("q_from_basis", Variant(scaled)))
+        // The singular matrix has adjugate rows (-6,3,0), (0,0,0), (2,-1,0).
+        // Division by zero leaves signed infinities and NaNs in unchecked builds.
+        let nan = Vector3(x: .nan, y: .nan, z: .nan)
+        let invalid = Basis(xAxis: Vector3(x: -.infinity, y: .infinity, z: .nan), yAxis: nan,
+                            zAxis: Vector3(x: .infinity, y: -.infinity, z: .nan))
+        checkGuarded("singular Basis.inverse", swift: singular.inverse(), engine: engineCall("b_inverse", Variant(singular)),
+                     checked: singular, unchecked: invalid, equal: close)
+        let transform = Transform3D(basis: singular, origin: v)
+        checkGuarded("singular Transform3D.affineInverse", swift: transform.affineInverse(),
+                     engine: engineCall("t_affine_inverse", Variant(transform)),
+                     checked: Transform3D(basis: singular, origin: Vector3(x: -14, y: -28, z: -2)),
+                     unchecked: Transform3D(basis: invalid, origin: nan), equal: close)
+        checkGuarded("scaled Quaternion(from: Basis)", swift: Quaternion(from: scaled),
+                     engine: engineCall("q_from_basis", Variant(scaled)), checked: unit,
+                     unchecked: Quaternion(x: 0, y: 0, z: 0, w: Float(7).squareRoot() / 2), equal: close)
         check("Basis.getEuler invalid order", swift: Basis().getEuler(order: 7), engine: engineCall("b_get_euler", Variant(Basis()), Variant(Int64(7))))
         check("Vector3.normalized infinite", swift: Vector3(x: .infinity, y: 0, z: 0).normalized(), engine: engineCall("v3_normalized", Variant(Vector3(x: .infinity, y: 0, z: 0))))
     }

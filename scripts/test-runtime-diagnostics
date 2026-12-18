@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Repeat isolated suites against prebuilt products, retaining each shutdown report."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT = ["BuiltinMathParityTests", "MemoryLeakTests.test_propertylist_leaks",
+           "MemoryLeakTests.test_513_leak2", "GodotMainActorTests"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-path", required=True, type=Path)
+    parser.add_argument("--runner", type=Path, help="Defaults to SwiftGodotTestRunner in --bin-path")
+    parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--repeat", default=1, type=int)
+    parser.add_argument("filters", nargs="*", help="Suite or Suite.test filters. Use 'all' for a full run.")
+    args = parser.parse_args()
+    if args.repeat <= 0:
+        parser.error("--repeat must be positive")
+    folder = args.bin_path.resolve(strict=True)
+    runner = (args.runner or folder / "SwiftGodotTestRunner").resolve(strict=True)
+    args.output_dir.mkdir(exist_ok=True, parents=True)
+    rows = []
+    for index in range(args.repeat):
+        for case in args.filters or DEFAULT:
+            env = os.environ.copy()
+            if case == "all":
+                env.pop("SWIFTGODOT_TEST_FILTER", None)
+            else:
+                env["SWIFTGODOT_TEST_FILTER"] = case
+            result = subprocess.run([runner, "--bin-path", folder], cwd=ROOT, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace", timeout=390)
+            log = args.output_dir / f"run-{len(rows):04}.log"
+            log.write_text(result.stdout)
+            names = [{"name": name, "references": int(count)} for name, count in re.findall(
+                r"^Orphan StringName: (.+) \(static: \d+, total: (\d+)\)", result.stdout, re.M)]
+            leaked = re.findall(r"^Leaked instance: (.+)", result.stdout, re.M)
+            verified = re.findall(r"^Verified (\d+) tests in \d+ suites and clean Godot shutdown\.$",
+                                  result.stdout, re.M)
+            passed = result.returncode == 0 and not names and not leaked and len(verified) == 1
+            rows.append(dict(case=case, round=index, log=log.name, exit=result.returncode, passed=passed,
+                             verified=int(verified[0]) if len(verified) == 1 else 0,
+                             orphanNames=names, leakedInstances=leaked))
+            print(case, "passed" if passed else "failed", len(names), "orphan names,",
+                  len(leaked), "leaked instances.", log, flush=True)
+    (args.output_dir / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
+    return int(any(not row["passed"] for row in rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
