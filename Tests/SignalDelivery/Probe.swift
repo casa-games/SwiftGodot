@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import SwiftGodot
 
 // Simulate synchronous I/O on cooperative workers, never on the engine thread.
@@ -27,35 +28,63 @@ private func waitForListeners(_ object: SwiftGodot.Object, _ name: StringName, c
     precondition(object.getSignalConnectionList(signal: name).count == count)
 }
 
+// Probe only. Install our marker after the executor has connected its own
+// process_frame listener. This records which side of that marker a sample
+// landed on without adding hooks or clock reads to the shipping executor.
+private struct Stamp: Sendable, CustomStringConvertible {
+    let ticks = DispatchTime.now().uptimeNanoseconds
+    let thread = OS.getThreadCallerId()
+    let frame = Engine.getProcessFrames()
+    let phase: String
+
+    init(lastMarker: UInt?) {
+        phase = lastMarker == nil ? "startup" : lastMarker == frame ? "afterMarker" : "beforeMarker"
+        precondition(thread == OS.getMainThreadId())
+    }
+
+    var description: String { "\(frame) \(phase) \(thread) \(ticks)" }
+}
+
 @GodotMainActor
 private func checkDelivery() async throws {
+    guard let tree = Engine.getMainLoop() as? SceneTree else { preconditionFailure("Missing SceneTree") }
+    var lastMarker: UInt?
+    let marker = try tree.processFrame.connectImmediate {
+        lastMarker = Engine.getProcessFrames()
+    }
+    defer { tree.processFrame.disconnect(marker) }
     let node = Node()
     defer { node.queueFree() }
     var immediateCalls = 0
+    var delivered: Stamp?
     var emitting = false
     let token = try node.renamed.connectImmediate {
-        precondition(emitting && OS.getThreadCallerId() == OS.getMainThreadId())
+        delivered = Stamp(lastMarker: lastMarker)
+        precondition(emitting)
         immediateCalls += 1
     }
     for attempt in 1 ... 30 {
         let waiter = Task { @GodotMainActor in
             try await node.renamed.emitted
-            precondition(!emitting && OS.getThreadCallerId() == OS.getMainThreadId())
-            return Engine.getProcessFrames()
+            let resumed = Stamp(lastMarker: lastMarker)
+            precondition(!emitting)
+            return resumed
         }
         await waitForListeners(node, "renamed", count: 2)
 
         // Saturate only while an ordinary signal is pending. No frame-clock
         // continuation competes for the workers during the burst.
         let workers = attempt.isMultiple(of: 5) ? burst() : []
-        let emitted = Engine.getProcessFrames()
+        delivered = nil
+        let emitted = Stamp(lastMarker: lastMarker)
         emitting = true
         precondition(node.renamed.emit() == .ok)
         emitting = false
+        guard let delivered else { preconditionFailure("No immediate callback") }
         precondition(immediateCalls == attempt)
         precondition(node.getSignalConnectionList(signal: "renamed").count == 1)
         let resumed = try await waiter.value
-        print("DELIVERY", attempt, immediateCalls, resumed - emitted)
+        print("DELIVERY", attempt, immediateCalls, workers.count, emitted, delivered, resumed)
         for worker in workers { await worker.value }
     }
     node.renamed.disconnect(token)

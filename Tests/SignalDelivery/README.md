@@ -34,3 +34,21 @@ The asynchronous delay has no threshold.
 
 Run `GodotMainActorTests` and `ConcurrencyDocumentationTests` in the SwiftGodot
 test project to check frame-start and processing phases separately.
+
+## Reading the trace
+
+Each event in `results.json` contains a process frame, phase, Godot thread ID
+and monotonic timestamp in nanoseconds at emission, in the synchronous callback,
+and on actor resumption. Delays start at emission. Thread IDs and absolute
+timestamps are local to the run. A `process_frame` listener installed after
+the actor's listener marks phases. `startup` precedes the first marker.
+`beforeMarker` and `afterMarker` distinguish sides of that marker in the
+current process frame. Neither identifies an exact engine function.
+
+`summary.json` separates all samples from the subset that launched workers.
+It records later-frame counts, nearest-rank latency percentiles and events
+over 5 ms for comparison with upstream SwiftGodot 4.8's scheduling allowance.
+Casa has no such wait during live frames. Elapsed time includes engine work,
+scheduler delays and measurement overhead. It cannot establish that a
+scheduler missed its deadline. Cross-frame delivery can take less than 5 ms.
+No trace hooks are compiled into the runtime.
