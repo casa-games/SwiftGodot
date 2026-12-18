@@ -75,3 +75,35 @@ fixture intentionally retains one resource to exercise shutdown.
 
 This is a headless macOS comparison. The iOS host still uses the standard
 GodotApple archives and has its own simulator and unsigned device checks.
+
+## Isolate math and ownership failures
+
+Use an existing Debug build and a separate optimized build to test the same
+editor. The runner imports the project in a fresh profile per filter.
+`GODOT_BIN` selects the editor. Each product directory must contain the
+three libraries from the same build.
+
+```sh
+scripts/test-runtime-diagnostics --bin-path .build/debug --output-dir .build/probes/debug
+for product in SwiftGodot SwiftGodotRuntime SwiftGodotTestExtension; do
+    swift build --force-resolved-versions --jobs 4 --product "$product" -c release
+done
+scripts/test-runtime-diagnostics --runner .build/debug/SwiftGodotTestRunner \
+  --bin-path .build/release --output-dir .build/probes/release --repeat 2
+```
+
+Each run retains a separate log and records native leak diagnostics in
+`results.json` even when the process exits normally. Pass a space-separated
+list of filters to replace the defaults, e.g. `all MemoryLeakTests
+MemoryLeakTests.test_propertylist_leaks`. Compare leaked instances separately
+from the number of orphan names and the references per name. The property
+list case must register its custom Node and queue its deletion. The image
+case performs 10,000 warmup and 10,000 measured iterations.
+
+Swift's DEBUG and the engine's DEBUG_ENABLED are independent. The math tests
+compare valid inputs directly. For guarded invalid inputs, they check the
+result expected of each side independently, including signed infinity and
+NaN. Optimized bindings in a checked editor do not test a release export.
+
+For the separate worker stress and signal phase trace, see
+[Signal timing and shutdown](Tests/SignalDelivery/README.md).
