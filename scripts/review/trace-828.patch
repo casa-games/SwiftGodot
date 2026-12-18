@@ -1,0 +1,40 @@
+--- a/Sources/SwiftGodotRuntime/Core/Wrapped.swift
++++ b/Sources/SwiftGodotRuntime/Core/Wrapped.swift
+@@ -21,4 +21,9 @@
+ import Foundation
+ import GDExtension
++
++func lifecycleTrace(_ message: String) {
++    FileHandle.standardError.write(Data(("TRACE " + message + "\n").utf8))
++}
++
+
+ func pd (_ str: String) {
+@@ -327,4 +332,5 @@
+                         })
+                     }
++                    lifecycleTrace("enqueue \(type(of: self)) \(handle)")
+                     pendingReleaseHandles.append(handle)
+                     if pendingReleaseHandles.count == 1 {
+@@ -1033,5 +1039,7 @@
+     EditorInterop.forgetClassDocumentation(name: typeStr)
+     withUnsafePointer (to: &name.content) { namePtr in
++        lifecycleTrace("remove \(typeStr) start")
+         gi.classdb_unregister_extension_class(extensionInterface.getLibrary(), namePtr)
++        lifecycleTrace("remove \(typeStr) done")
+     }
+ }
+@@ -1129,4 +1137,5 @@
+ private func currentRefCount(_ handle: GodotNativeObjectPointer) -> Int32? {
+     let objectClass = objectClassName(handle)
++    lifecycleTrace("debug get_reference_count \(objectClass) \(handle)")
+     var className = FastStringName(objectClass)
+     var methodName = FastStringName("get_reference_count")
+--- a/Sources/SwiftGodotRuntime/EntryPoint.swift
++++ b/Sources/SwiftGodotRuntime/EntryPoint.swift
+@@ -266,4 +266,5 @@
+                 releasePendingObjects()
+             }
++            lifecycleTrace("after hook and drain, level \(level.rawValue)")
+             unregisterRemainingClasses(library: userData, level: level)
+             if level == .core {
