@@ -280,3 +280,59 @@ final class MethodRegistrationTests {
         }
     }
 }
+
+// The first identifier ends in U+00E9, the second in U+0065 U+0301.
+// Swift strings compare equal, but Godot registers two independent classes.
+@Godot
+private final class TestCafé: Object {
+    @Callable func marker() -> Int { 1 }
+}
+
+@Godot
+private final class TestCafé: Object {
+    @Callable func marker() -> Int { 2 }
+}
+
+@SwiftGodotTestSuite
+final class RegistrationIdentityTests {
+    public func testCanonicalEquivalenceDoesNotMergeRegistrations() {
+        let first = String(describing: TestCafé.self)
+        let second = String(describing: TestCafé.self)
+        assertEqual(first, second)
+        assertFalse(first.utf8.elementsEqual(second.utf8))
+        let names = [StringName(first), StringName(second)]
+        assertFalse(names[0].content == names[1].content)
+        for reverse in [false, true] {
+            register(type: TestCafé.self)
+            register(type: TestCafé.self)
+            guard registeredUserType(named: first) === TestCafé.self,
+                  registeredUserType(named: second) === TestCafé.self else {
+                // Do not construct a native object from a lost registration.
+                fail("Swift merged two distinct Godot class names")
+                unregister(type: TestCafé.self)
+                unregister(type: TestCafé.self)
+                return
+            }
+
+            if reverse {
+                unregister(type: TestCafé.self)
+                assertTrue(registeredUserType(named: second) == nil)
+                assertFalse(ClassDB.classExists(class: StringName(second)))
+                let survivor = TestCafé()
+                assertEqual(Int.fromVariant(survivor.call(method: "marker")), 1)
+                survivor.free()
+                unregister(type: TestCafé.self)
+            } else {
+                unregister(type: TestCafé.self)
+                assertTrue(registeredUserType(named: first) == nil)
+                assertFalse(ClassDB.classExists(class: StringName(first)))
+                let survivor = TestCafé()
+                assertEqual(Int.fromVariant(survivor.call(method: "marker")), 2)
+                survivor.free()
+                unregister(type: TestCafé.self)
+            }
+            assertFalse(ClassDB.classExists(class: StringName(first)))
+            assertFalse(ClassDB.classExists(class: StringName(second)))
+        }
+    }
+}
