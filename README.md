@@ -2,7 +2,9 @@
 
 This source fork of [SwiftGodot](https://github.com/migueldeicaza/SwiftGodot)
 targets the [pinned Godot 4.9-dev editor](Dependencies/godot.json) on Apple silicon. For a SwiftUI app on iPhone, start with
-[SwiftGodotKit](https://github.com/casa-games/SwiftGodotKit). For bindings,
+[SwiftGodotKit v0.4.0](https://github.com/casa-games/SwiftGodotKit/tree/v0.4.0#start-here).
+Use that tag on all three Apple packages. The Kit’s `make engine-source`
+recovers the exact Godot revision used to generate these bindings. For bindings,
 actor isolation, API changes and verification, see [Swift 6 integration](SWIFT6.md).
 
 <div align="center">
