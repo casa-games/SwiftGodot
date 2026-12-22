@@ -1,0 +1,7 @@
+{
+  "SwiftGodotRuntime": [],
+  "SwiftGodot": [
+    "EnumElement OpenXRSpatialComponentPlaneSemanticLabelList.PlaneSemanticLabel.door has been added as a new enum case",
+    "EnumElement OpenXRSpatialComponentPlaneSemanticLabelList.PlaneSemanticLabel.window has been added as a new enum case"
+  ]
+}
