@@ -289,12 +289,14 @@ enum GodotContainerType {
         }
     }
 
-    var storage: String {
+    var builtin: String {
         switch self {
-        case .array: return "array"
-        case .dictionary: return "dictionary"
+        case .array: return "Array"
+        case .dictionary: return "Dictionary"
         }
     }
+
+    var storage: String { builtin.lowercased() }
 }
 
 var mapStringToSwift = true

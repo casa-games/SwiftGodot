@@ -8,7 +8,7 @@
 import Foundation
 import ExtensionApi
 
-func makeDefaultInit (godotType: String, initCollection: String = "") -> String {
+func makeDefaultInit (godotType: String) -> String {
     switch godotType {
     case "Variant":
         return "nil"
@@ -24,14 +24,6 @@ func makeDefaultInit (godotType: String, initCollection: String = "") -> String 
         return "VariantArray ()"
     case "Dictionary":
         return "VariantDictionary ()"
-    case let t where t.starts (with: "typedarray::"):
-        let nestedTypeName = String (t.dropFirst(12))
-        let simple = SimpleType(type: nestedTypeName)
-        if classMap [nestedTypeName] != nil {
-            return "TypedArray<\(getGodotType (simple))?>(\(initCollection))"
-        } else {
-            return "TypedArray<\(getGodotType (simple))>(\(initCollection))"
-        }
     case "enum::Error":
         return ".ok"
     case "enum::Variant.Type":
@@ -233,12 +225,13 @@ func generateVirtualProxy (_ p: Printer,
                     p ("retPtr!.storeBytes (of: ret?.handle, as: GodotNativeObjectPointer?.self) // \(ret.type)")
                 }
             } else {
-                // Class-backed builtins and typed arrays.  Godot takes ownership of the storage
+                // Class-backed builtins and typed containers.  Godot takes ownership of the storage
                 // we write here and destroys it once it is done, so hand it a copy: stealing
                 // `ret`'s own storage would empty out an object the Swift subclass still owns,
                 // such as a cached property returned from the override.
-                let storageType = ret.type.starts (with: "typedarray::") ? "VariantArray" : mapTypeName (ret.type)
-                let source = ret.type.starts (with: "typedarray::") ? "ret.array.content" : "ret.content"
+                let container = GodotContainerType(ret.type)
+                let storageType = mapTypeName(container?.builtin ?? ret.type)
+                let source = container.map { "ret.\($0.storage).content" } ?? "ret.content"
                 p ("let retCopy = \(storageType) (content: \(source))")
                 p ("retPtr!.storeBytes (of: retCopy.content, as: type (of: retCopy.content)) // \(ret.type)")
                 // Poor man's transfer of the ownership: we clear the content of our copy so its

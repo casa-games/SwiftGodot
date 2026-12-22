@@ -564,6 +564,7 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     
     var signatureArgs: [String] = []
     let godotReturnType = method.returnValue?.type
+    let returnContainer = godotReturnType.flatMap(GodotContainerType.init)
     let godotReturnTypeIsReferenceType = classMap [godotReturnType ?? ""] != nil
     let returnOptional = godotReturnType == "Variant" || (godotReturnTypeIsReferenceType && method.returnValue?.meta != .required)
     let returnType = getGodotType(method.returnValue) + (returnOptional ? "?" : "")
@@ -587,8 +588,8 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
     /// Methods which really return `Array` use assignment, so zeroed storage would be fine for them,
     /// but the JSON does not let us tell the two cases apart. Every plain `Array` return therefore
     /// gets constructed storage, at the cost of one empty array that the assignment releases.
-    /// `TypedArray<T>` returns are reported as `typedarray::` and always use assignment, so they
-    /// keep the zeroed storage.
+    /// Typed arrays and dictionaries use assignment in method_ptrcall.h. Give Godot the
+    /// corresponding native slot and transfer its contents to the Swift wrapper once.
     /// This approach is modeled after the way godot-cpp handles this problem.
     func returnNeedsConstructedArrayStorage(godotReturnType: String) -> Bool {
         !method.isVararg && godotReturnType == "Array"
@@ -630,8 +631,8 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 } else {
                     return "var _result: Variant.ContentType = Variant.zero"
                 }
-            } else if godotReturnType.starts(with: "typedarray::") {
-                let (storage, initialize) = getBuiltinStorage ("Array", asComputedProperty: false)
+            } else if let returnContainer {
+                let (storage, initialize) = getBuiltinStorage(returnContainer.builtin, asComputedProperty: false)
                 return "var _result: \(storage)\(initialize)"
             } else if returnNeedsConstructedArrayStorage(godotReturnType: godotReturnType) {
                 return "let _result = \(returnType)() // constructed, not zeroed; see returnNeedsConstructedArrayStorage"
@@ -684,7 +685,7 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 }
             } else if returnNeedsConstructedArrayStorage(godotReturnType: godotReturnType) {
                 ptrResult = "&_result.content"
-            } else if usesRawBuiltinReturnStorage(godotReturnType: godotReturnType) {
+            } else if returnContainer != nil || usesRawBuiltinReturnStorage(godotReturnType: godotReturnType) {
                 ptrResult = "&_result"
             } else if argTypeNeedsCopy(godotType: godotReturnType) {
                 let isClass = builtinGodotTypeNames [godotReturnType] == .isClass
@@ -692,8 +693,6 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
                 ptrResult = isClass ? "&_result.content" : "&_result"
             } else {
                 if godotReturnType == "Variant" {
-                    ptrResult = "&_result"
-                } else if godotReturnType.starts (with: "typedarray::") {
                     ptrResult = "&_result"
                 } else if frameworkType {
                     ptrResult = "&_result"
@@ -749,11 +748,8 @@ func generateMethod(_ p: Printer, method: MethodDefinition, className: String, c
             return "guard let _result else { \(returnOptional ? "return nil" : "fatalError (\"Unexpected nil return from a method that should never return nil\")") } ; return getOrInitSwiftObject (nativeHandle: _result, ownership: .godotApiReturn)\(returnOptional ? "" : "!")"
         } else if let godotReturnType, returnNeedsConstructedArrayStorage(godotReturnType: godotReturnType) {
             return "return _result"
-        } else if let godotReturnType, usesRawBuiltinReturnStorage(godotReturnType: godotReturnType) {
+        } else if let godotReturnType, returnContainer != nil || usesRawBuiltinReturnStorage(godotReturnType: godotReturnType) {
             return "return \(returnType)(takingOver: _result)"
-        } else if godotReturnType?.starts(with: "typedarray::") ?? false {
-            let defaultInit = makeDefaultInit(godotType: godotReturnType!, initCollection: "takingOver: _result")
-            return "return \(defaultInit)"
         } else if godotReturnType?.starts(with: "bitfield::") ?? false {
             return "return \(returnType)(rawValue: Int(truncatingIfNeeded: _result))"
         } else if godotReturnType?.starts(with: "enum::") ?? false {
