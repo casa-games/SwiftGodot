@@ -52,6 +52,19 @@ def differences(cls, source, expected, virtual):
             yield f"{change} {kind} for {cls}.{key}"
 
 
+def snapshot_return_matches(source):
+    # Godot 4.9 reports typeddictionary::int;Array. The engine writes the dictionary
+    # payload into the return slot, then the typed Swift wrapper takes ownership.
+    signature = "func getSnapshotArchetypes(spatialSnapshot: RID) -> TypedDictionary<Int64, VariantArray>"
+    _, found, rest = source.partition(signature)
+    body = rest.split("\n    }", 1)[0]
+    return bool(found and
+                re.search(r"var _result: (?:Int64 = 0|VariantDictionary\.ContentType = VariantDictionary\.zero)", body) and
+                re.search(r"gi\.object_method_bind_ptrcall\((?:\w+\.)?method_get_snapshot_archetypes, "
+                          r"handle, pArgs, &_result\)", body) and
+                "return TypedDictionary<Int64, VariantArray>(takingOver: _result)" in body)
+
+
 def check_api(api, *directories):
     missing = []
     methods = callbacks = excluded = 0
@@ -76,6 +89,8 @@ def check_api(api, *directories):
         methods += len(expected)
         callbacks += len(virtual)
         missing.extend(differences(cls, source, expected, virtual))
+        if "get_snapshot_archetypes" in expected and not snapshot_return_matches(source):
+            missing.append(f"{cls}.get_snapshot_archetypes must return a typed dictionary from raw storage")
         if cls == EDITOR:
             signature = expected["add_menu_shortcut"]
             wrong = signature ^ 1
@@ -112,6 +127,20 @@ def check_dictionary(generated, swift_type):
                  f"try? {swift_type}._fromRawArgument(raw_0)"):
         if text not in source:
             raise SystemExit(f"{EDITOR} missing {text}")
+
+
+def check_dictionary_returns(generated):
+    source = (generated / f"{EDITOR}.swift").read_text()
+    if not snapshot_return_matches(source):
+        raise SystemExit("Expected the typed dictionary to take ownership of the raw ptrcall result")
+    if snapshot_return_matches(source.replace("pArgs, &_result)", "pArgs, &_result.handle)")):
+        raise SystemExit("The negative control for a dictionary return passed as an object handle failed")
+    # A virtual callback must transfer a copy and leave the Swift owner's dictionary intact.
+    proxy = source.partition(f"func _{EDITOR}_proxy_get_menu_options ")[2].split("\n}", 1)[0]
+    if not re.search(r"let retCopy = VariantDictionary ?\(content: ret\.dictionary\.content\)\s+"
+                     r"retPtr!\.storeBytes ?\(of: retCopy\.content, [^\n]+\s+"
+                     r"retCopy\.content = VariantDictionary\.zero", proxy):
+        raise SystemExit("Expected the typed dictionary callback to transfer its own copy")
 
 
 def main():
@@ -152,9 +181,17 @@ def main():
         filters = ["--class-filter", classes, "--available-class-filter", available]
         argument = method["arguments"][0]
         argument["type"] = "typeddictionary::int;Node"
+        # Keep both return paths covered even on engines built without OpenXR.
+        method["return_value"] = {"type": "typeddictionary::int;Array"}
+        editor["methods"].append({
+            "name": "get_snapshot_archetypes", "hash": 3192676292, "is_virtual": False,
+            "is_const": False, "is_vararg": False, "is_static": False,
+            "return_value": method["return_value"], "arguments": [{"name": "spatial_snapshot", "type": "RID"}],
+        })
         fixture.write_text(json.dumps(api))
         generated = generate(binary, fixture, directory / "alternate", filters=filters)
         check_dictionary(generated, "TypedDictionary<Int64, Node?>")
+        check_dictionary_returns(generated)
 
         for index, typename in enumerate(("typeddictionary::StringName", "unknown::StringName;Variant",
                                           "const uint8_t*")):
